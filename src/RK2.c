@@ -35,36 +35,6 @@ void RK2setup(void)
 }
 
 
-static void collect_statistics(int step, float time, vectorField uw, vectorField u, case_config_t *config){
-
-  float* E=(float*)malloc(sizeof(float));
-  float* D=(float*)malloc(sizeof(float));
-  
-  calc_E(u,AUX,E);
-  calc_D(u,AUX,D);
-  
-  float u_p=sqrt((2.0f/3.0f)*E[0]);	
-  float omega_p=sqrt(REYNOLDS*D[0]);
-  
-  float lambda=sqrt(15.0f*u_p*u_p/(omega_p*omega_p));
-  float eta=pow(REYNOLDS,-3.0f/4.0f)*pow(D[0],-1.0f/4.0f);
-  
-  float Rl=u_p*lambda*REYNOLDS;
-  int kmax=sqrt(2.0f)/3.0f*N;	
-
-	
-  if(RANK == 0){
-    FILE *statfilep = fopen(config->statfile,"a");
-    printf("Appending file %s\n",config->statfile);
-    fprintf(statfilep,"%e,%e,%e,%e,%e,%e,%e,%e,%e\n",
-    	    time,E[0],D[0],u_p,omega_p,eta,lambda,Rl,eta*kmax);
-    fclose(statfilep);
-  }
-
-  free(D);
-  free(E);
-}
-
 static float calcDt(vectorField uw,vectorField u, case_config_t *config){	
 	
 	const float cfl = config->CFL;
@@ -119,6 +89,14 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	float dt=0.0f;
 	float Cf;	
 
+    FILE *statistics_file = open_statistics(config);
+    FILE *spectrum_file = open_energy_spectrum(config);
+    probe_recorder *probes = open_probes(config);
+    flow_statistics stats;
+    turnover_history turnovers = {};
+    budget_history budget = {};
+    FILE *budget_file = open_energy_budget(config);
+
 	//RK2 time steps	
 
 	while(time_elapsed < *time){
@@ -148,16 +126,22 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	
 	//First substep
 
+    const bool sample_statistics = config->stats_every > 0 && counter % config->stats_every == 0;
+    const bool sample_budget = config->budget_enabled && counter % config->budget_every == 0;
+    if (sample_statistics || sample_budget) collect_spectral_statistics(u, &stats, sample_budget, kf);
+    if (sample_statistics) update_turnovers(&stats, time_elapsed, &turnovers);
+    if (sample_budget) write_energy_budget(budget_file, counter, time_elapsed, Cf, &stats, &budget);
+    if (config->spectrum_enabled && counter % config->spectrum_every == 0)
+        write_energy_spectrum(spectrum_file, u, counter, time_elapsed, config->spectrum_components);
+
 	copyVectorField(uw,u);	
 
-	F(uw,r,Delta_1); 
+	F(uw,r,Delta_1,sample_statistics ? &stats.max_speed : NULL,probes);
 
 	dt=calcDt(uw,u,config);	
 
-	if( counter%config->stats_every == 0 ){
-	  if (RANK == 0){ printf("Computing statistics.\n");}
-	  collect_statistics(counter,time_elapsed,uw,u,config);
-	}
+    if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
+    write_probes(probes, counter, time_elapsed, dt);
 
 	RK2_step_1(uw,u,r,REYNOLDS,dt,Cf,kf);
 
@@ -185,6 +169,11 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	//End of step
 	}
 	
+    close_probes(probes);
+    close_statistics(statistics_file);
+    close_statistics(spectrum_file);
+    close_statistics(budget_file);
+
 	*time=time_elapsed;
 
 	free(Delta);

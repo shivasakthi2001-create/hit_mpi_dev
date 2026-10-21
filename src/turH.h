@@ -118,8 +118,24 @@ typedef struct case_config_t {
   char *writeU;
   char *writeV;
   char *writeW;
+  int probes_enabled;
+  const char *probe_file;
+  int probe_order;
+  int spectrum_enabled;
+  int spectrum_every;
+  const char *spectrum_file;
+  int spectrum_components;
+  int budget_enabled;
+  int budget_every;
+  const char *budget_file;
+  int snapshots_every;
+  int snapshots_write_final;
 } case_config_t;
 
+#include "probes.h"
+
+
+#include "statistics.h"
 
 //ONLY FOR NY=NX
 
@@ -189,9 +205,9 @@ float sumElements2(float2* buffer);
 //F
 
 void copyVectorField(vectorField u1,vectorField u2);
-void F( vectorField u, vectorField r,float* Delta);
+void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL);
 
-float Fdt( vectorField u, vectorField r,float* Delta,float Cf);
+float Fdt( vectorField u, vectorField r,float* Delta,float Cf, double *max_speed = NULL, probe_recorder *probes = NULL);
 
 void mpiCheck(int error, const char* function );
 
@@ -256,7 +272,8 @@ extern cudaStream_t d2h_stream;
 extern cudaStream_t h2d_stream;
 extern cudaEvent_t events[1000];
 
-extern void calc_Umax2(vectorField u, float* temp);
+// temp has 3 entries, or 4 when collect_speed is true (normalized speed).
+extern void calc_Umax2(vectorField u, float* temp, bool collect_speed = false);
 
 //transpose
 extern void trans_zyx_to_yzx(float2* input, float2* output,cudaStream_t stream);

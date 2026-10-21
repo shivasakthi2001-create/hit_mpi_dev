@@ -19,12 +19,25 @@ __device__ static float atomicMax(float* address, float val)
 #define UMAX_BLK (128)
 #define UMAX_GRD (70)
 
-static __global__ void calcUmaxKernel(const float2 * __restrict data, float * __restrict temp, const int elements)
+static __global__ void calcUmaxKernel(const float2 * __restrict data, const float2 *uy, const float2 *uz, float * __restrict temp, const int elements)
 {
   __shared__ float scratch[UMAX_BLK];
   int index;
   float2 max={0.f,0.f};
   //const int stride = UMAX_BLK*gridDim.x;
+  if (blockIdx.y == 3) {
+    // Optional statistics result in the same launch and D2H transfer as CFL.
+    // The other three channels retain the existing component-maximum logic.
+    const double norm = 1.0 / ((double)N*N*N);
+    const size_t points = (size_t)elements / NZ * N;
+    for (size_t q=threadIdx.x+blockIdx.x*UMAX_BLK; q<points; q+=(size_t)UMAX_BLK*UMAX_GRD) {
+      const size_t h = (q/N)*(2*NZ)+q%N;
+      const double x = ((const float *)data)[h]*norm;
+      const double y = ((const float *)uy)[h]*norm;
+      const double z = ((const float *)uz)[h]*norm;
+      max.x = fmaxf(max.x, (float)sqrt(x*x+y*y+z*z));
+    }
+  } else {
   data += blockIdx.y*elements;
   for(index=threadIdx.x+blockIdx.x*UMAX_BLK; index<elements; index+=UMAX_BLK*UMAX_GRD)
   {
@@ -33,6 +46,7 @@ static __global__ void calcUmaxKernel(const float2 * __restrict data, float * __
     if(val.y<0.f) val.y = -val.y;
     if(val.x>max.x) max.x = val.x;
     if(val.y>max.y) max.y = val.y;
+  }
   }
   if(max.y > max.x) max.x = max.y;
   scratch[threadIdx.x] = max.x;
@@ -434,14 +448,14 @@ static __global__ void calcEnergyShellKernel(float2* ux,float2* uy,float2* uz,fl
 static dim3 threadsPerBlock;
 static dim3 blocksPerGrid;
 
-void calc_Umax2(vectorField u, float* temp)
+void calc_Umax2(vectorField u, float* temp, bool collect_speed)
 {
   int elements=NXSIZE*NY*NZ;
   blocksPerGrid.x = UMAX_GRD;//SMCOUNT*8;
-  blocksPerGrid.y = 3;
+  blocksPerGrid.y = collect_speed ? 4 : 3;
 
   //printf("elements = %d \n",elements);
-  calcUmaxKernel<<<blocksPerGrid,UMAX_BLK,0,compute_stream>>>(u.x,temp,elements);
+  calcUmaxKernel<<<blocksPerGrid,UMAX_BLK,0,compute_stream>>>(u.x,u.y,u.z,temp,elements);
   kernelCheck(RET,"calcUmaxKernel",1);
 }
 

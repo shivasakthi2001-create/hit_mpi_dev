@@ -20,7 +20,7 @@ void copyVectorField(vectorField u1,vectorField u2){
 
 }
 
-float Fdt( vectorField u, vectorField r,float* Delta,float Cf)
+float Fdt( vectorField u, vectorField r,float* Delta,float Cf, double *max_speed, probe_recorder *probes)
 {
         const float cfl=0.5;
         float dt=0.0f;
@@ -63,12 +63,13 @@ START_RANGE("FFT",4)
         fftForw1T_A(r.z,4);
 
         fftBack1T_B(u.z,2);
+        if (probes) sample_probes(u, Delta, probes);
 ///*
-        CHECK_CUDART( cudaMemsetAsync(umax_d, 0, 3*sizeof(float), compute_stream) );
-        calc_Umax2(u, umax_d);
+        CHECK_CUDART( cudaMemsetAsync(umax_d, 0, (max_speed ? 4 : 3)*sizeof(float), compute_stream) );
+        calc_Umax2(u, umax_d, max_speed != NULL);
         CHECK_CUDART( cudaEventRecord(events[0],compute_stream) );
         CHECK_CUDART( cudaStreamWaitEvent(d2h_stream,events[0],0) );
-        CHECK_CUDART( cudaMemcpyAsync(umax,umax_d,3*sizeof(float),cudaMemcpyDeviceToHost, d2h_stream) );
+        CHECK_CUDART( cudaMemcpyAsync(umax,umax_d,(max_speed ? 4 : 3)*sizeof(float),cudaMemcpyDeviceToHost, d2h_stream) );
         CHECK_CUDART( cudaEventRecord(events[999],d2h_stream) );
 //cudaDeviceSynchronize();
 //*/
@@ -105,6 +106,11 @@ START_RANGE("REDUCE",4)
         CHECK_CUDART( cudaEventSynchronize(events[999]) );
 //cudaDeviceSynchronize();
         reduceMAX(&umax[0],&umax[1],&umax[2]);
+        if (max_speed) {
+            const double local_speed = umax[3];
+            mpiCheck(MPI_Allreduce(&local_speed, max_speed, 1, MPI_DOUBLE, MPI_MAX,
+                                  MPI_COMM_WORLD), "statistics maximum speed");
+        }
 END_RANGE
         float c=(fabs(umax[0]/N3)+fabs(umax[1]/N3)+fabs(umax[2]/N3));
 
@@ -122,7 +128,7 @@ END_RANGE
 }
 
 
-void F( vectorField u, vectorField r,float* Delta)
+void F( vectorField u, vectorField r,float* Delta, double *max_speed, probe_recorder *probes)
 {
 	
 	// Calculate vorticity w and move u to u_w workarray	
@@ -191,6 +197,10 @@ START_RANGE("FFT",4)
 //        fftBack1T_B(r.z,5);
 
         fftBack1T_B(u.z,2);
+        if (probes) sample_probes(u, Delta, probes);
+        // Sample the first-substep physical velocity already used by the RHS.
+        // Later substeps and steps without statistics pass NULL.
+        if (max_speed) collect_physical_statistics(u, max_speed);
         fftBack1T_B(aux_dev[0],5);
 
         calc_conv_rotor_12(r,u,aux_dev[0]);

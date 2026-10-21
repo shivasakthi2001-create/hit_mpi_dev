@@ -199,7 +199,37 @@ void starSimulation(void){
 	  (char *) config_setting_get_string(config_lookup(&config,"application.write.W")),
 	};
 
-	//Size 
+    // Spectrum collection is independent of scalar statistics and probes.
+    case_config.spectrum_enabled = 0;
+    case_config.spectrum_every = 5;
+    case_config.spectrum_file = "output/energy_spectrum.csv";
+    config_lookup_bool(&config, "application.energy_spectrum.enabled", &case_config.spectrum_enabled);
+    config_lookup_int(&config, "application.energy_spectrum.every", &case_config.spectrum_every);
+    config_lookup_string(&config, "application.energy_spectrum.file", &case_config.spectrum_file);
+
+    case_config.spectrum_components = 0;
+    config_lookup_bool(&config, "application.energy_spectrum.components", &case_config.spectrum_components);
+    case_config.budget_enabled = 0;
+    case_config.budget_every = 5;
+    case_config.budget_file = "output/energy_budget.csv";
+    config_lookup_bool(&config, "application.energy_budget.enabled", &case_config.budget_enabled);
+    config_lookup_int(&config, "application.energy_budget.every", &case_config.budget_every);
+    config_lookup_string(&config, "application.energy_budget.file", &case_config.budget_file);
+
+    // Missing settings preserve the previous 30-step cadence and final write.
+    case_config.snapshots_every = 30;
+    case_config.snapshots_write_final = 1;
+    config_lookup_int(&config, "application.snapshots.every", &case_config.snapshots_every);
+    config_lookup_bool(&config, "application.snapshots.write_final", &case_config.snapshots_write_final);
+
+    case_config.probes_enabled = 0;
+    case_config.probe_file = "output/probes.h5";
+    case_config.probe_order = 8;
+    config_lookup_bool(&config, "application.probes.enabled", &case_config.probes_enabled);
+    config_lookup_string(&config, "application.probes.file", &case_config.probe_file);
+    config_lookup_int(&config, "application.probes.interpolation_order", &case_config.probe_order);
+
+	//Size
 		
 	size_t size=NXSIZE*NY*NZ*sizeof(float2);
 

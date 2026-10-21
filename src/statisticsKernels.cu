@@ -183,3 +183,157 @@ extern void calc_D_kernel( vectorField u, float2* t)
 
 
 
+
+// Bounded block count keeps diagnostics scratch memory independent of grid size.
+static const int STATS_THREADS = 128;
+static const int STATS_BLOCKS = 256;
+
+static __global__ void spectralStatistics(vectorField u, double *partial,
+                                         int nxsize, int iglobal, double reynolds, bool budget, int kf) {
+    __shared__ double sums[9][STATS_THREADS];
+    const int tid = threadIdx.x;
+    double value[9] = {0.0};
+    const double norm = 1.0 / ((double)N * N * N);
+    for (size_t h = (size_t)blockIdx.x * blockDim.x + tid;
+         h < (size_t)nxsize * NY * NZ; h += (size_t)gridDim.x * blockDim.x) {
+        const int k = h % NZ;
+        const int j = (h / NZ) % NY;
+        const int i = h / (NY * NZ) + iglobal;
+        const int kx = i < NX/2 ? i : i - NX;
+        const int ky = j < NY/2 ? j : j - NY;
+        const double kk = (double)kx*kx + (double)ky*ky + (double)k*k;
+        const double weight = (k == 0 || (N % 2 == 0 && k == N/2)) ? 1.0 : 2.0;
+        const float2 components[3] = {u.x[h], u.y[h], u.z[h]};
+        for (int c = 0; c < 3; ++c) {
+            const double re = components[c].x * norm;
+            const double im = components[c].y * norm;
+            if (i == 0 && j == 0 && k == 0) {
+                value[c] += re;
+            } else {
+                const double power = weight * (re*re + im*im);
+                value[3+c] += power;
+                value[6] += kk * power / reynolds;
+                value[7] += 0.5 * power / sqrt(kk);
+                if (budget && kk < (double)kf*kf) value[8] += power;
+            }
+        }
+    }
+    for (int c = 0; c < 9; ++c) sums[c][tid] = value[c];
+    __syncthreads();
+    for (int stride = STATS_THREADS/2; stride; stride /= 2) {
+        if (tid < stride)
+            for (int c = 0; c < 9; ++c) sums[c][tid] += sums[c][tid+stride];
+        __syncthreads();
+    }
+    if (tid == 0)
+        for (int c = 0; c < 9; ++c) partial[9*blockIdx.x+c] = sums[c][0];
+}
+
+static __global__ void maximumSpeed(vectorField u, double *partial, int nxsize) {
+    __shared__ double maximum[STATS_THREADS];
+    const int tid = threadIdx.x;
+    const double norm = 1.0 / ((double)N * N * N);
+    double value = 0.0;
+    // Real CUFFT rows contain N values followed by padding; never sample padding.
+    for (size_t q = (size_t)blockIdx.x * blockDim.x + tid;
+         q < (size_t)nxsize * NY * N; q += (size_t)gridDim.x * blockDim.x) {
+        const size_t h = (q / N) * (2*NZ) + q % N;
+        const double x = ((const float *)u.x)[h] * norm;
+        const double y = ((const float *)u.y)[h] * norm;
+        const double z = ((const float *)u.z)[h] * norm;
+        value = fmax(value, x*x + y*y + z*z);
+    }
+    maximum[tid] = value;
+    __syncthreads();
+    for (int stride = STATS_THREADS/2; stride; stride /= 2) {
+        if (tid < stride) maximum[tid] = fmax(maximum[tid], maximum[tid+stride]);
+        __syncthreads();
+    }
+    if (tid == 0) partial[blockIdx.x] = maximum[0];
+}
+
+void statistics_spectral_kernel(vectorField u, double *local, bool budget, int kf) {
+    double *device;
+    double host[9*STATS_BLOCKS];
+    cudaCheck(cudaMalloc((void **)&device, sizeof(host)), "statistics partial allocation");
+    spectralStatistics<<<STATS_BLOCKS, STATS_THREADS, 0, compute_stream>>>(u, device, NXSIZE, IGLOBAL, REYNOLDS, budget, kf);
+    cudaCheck(cudaGetLastError(), "spectral statistics launch");
+    cudaCheck(cudaStreamSynchronize(compute_stream), "spectral statistics completion");
+    cudaCheck(cudaMemcpy(host, device, sizeof(host), cudaMemcpyDeviceToHost), "spectral statistics copy");
+    cudaCheck(cudaFree(device), "statistics partial free");
+    for (int c = 0; c < 9; ++c) {
+        local[c] = 0.0;
+        for (int block = 0; block < STATS_BLOCKS; ++block) local[c] += host[9*block+c];
+    }
+}
+
+double statistics_max_speed_kernel(vectorField physical) {
+    double *device;
+    double host[STATS_BLOCKS];
+    cudaCheck(cudaMalloc((void **)&device, sizeof(host)), "maximum speed allocation");
+    maximumSpeed<<<STATS_BLOCKS, STATS_THREADS, 0, compute_stream>>>(physical, device, NXSIZE);
+    cudaCheck(cudaGetLastError(), "maximum speed launch");
+    cudaCheck(cudaStreamSynchronize(compute_stream), "maximum speed completion");
+    cudaCheck(cudaMemcpy(host, device, sizeof(host), cudaMemcpyDeviceToHost), "maximum speed copy");
+    cudaCheck(cudaFree(device), "maximum speed free");
+    double maximum = 0.0;
+    for (int block = 0; block < STATS_BLOCKS; ++block) maximum = fmax(maximum, host[block]);
+    return sqrt(maximum);
+}
+
+// Shared shell histograms avoid global atomics for every Fourier mode.
+static __global__ void shellEnergy(vectorField u, double *partial, int bins,
+                                    int nxsize, int iglobal, bool components) {
+    extern __shared__ double shells[];
+    const int count = bins * (components ? 3 : 1);
+    for (int b = threadIdx.x; b < count; b += blockDim.x) shells[b] = 0.0;
+    __syncthreads();
+    const double norm = 1.0 / ((double)N * N * N);
+    for (size_t h = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+         h < (size_t)nxsize * NY * NZ; h += (size_t)gridDim.x * blockDim.x) {
+        const int k = h % NZ;
+        const int j = (h / NZ) % NY;
+        const int i = h / (NY * NZ) + iglobal;
+        const int kx = i < NX/2 ? i : i-NX;
+        const int ky = j < NY/2 ? j : j-NY;
+        const double kk = (double)kx*kx + (double)ky*ky + (double)k*k;
+        if (kk == 0.0) continue; // Turbulent energy excludes the mean velocity.
+        const int shell = (int)floor(sqrt(kk) + 0.5);
+        const float2 values[3] = {u.x[h], u.y[h], u.z[h]};
+        double power = 0.0;
+        const double weight = (k == 0 || (N%2 == 0 && k == N/2)) ? 1.0 : 2.0;
+        for (int c = 0; c < 3; ++c) {
+            const double re = values[c].x * norm, im = values[c].y * norm;
+            const double component_power = re*re + im*im;
+            power += component_power;
+            if (components) atomicAdd(&shells[c*bins+shell], 0.5*weight*component_power);
+        }
+        if (!components) atomicAdd(&shells[shell], 0.5 * weight * power);
+    }
+    __syncthreads();
+    for (int b = threadIdx.x; b < count; b += blockDim.x)
+        partial[blockIdx.x*count+b] = shells[b];
+}
+
+static __global__ void sumShellBlocks(const double *partial, double *result, int bins) {
+    const int b = blockIdx.x*blockDim.x + threadIdx.x;
+    if (b >= bins) return;
+    double energy = 0.0;
+    for (int block = 0; block < STATS_BLOCKS; ++block) energy += partial[block*bins+b];
+    result[b] = energy;
+}
+
+void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components) {
+    double *device;
+    const int count = bins * (components ? 3 : 1);
+    const size_t bytes = (size_t)count * sizeof(double);
+    cudaCheck(cudaMalloc((void **)&device, (STATS_BLOCKS+1)*bytes), "spectrum allocation");
+    shellEnergy<<<STATS_BLOCKS, STATS_THREADS, bytes, compute_stream>>>(u, device, bins, NXSIZE, IGLOBAL, components);
+    cudaCheck(cudaGetLastError(), "spectrum histogram launch");
+    double *result = device + STATS_BLOCKS*count;
+    sumShellBlocks<<<(count+STATS_THREADS-1)/STATS_THREADS, STATS_THREADS, 0, compute_stream>>>(device, result, count);
+    cudaCheck(cudaGetLastError(), "spectrum reduction launch");
+    cudaCheck(cudaStreamSynchronize(compute_stream), "spectrum completion");
+    cudaCheck(cudaMemcpy(local, result, bytes, cudaMemcpyDeviceToHost), "spectrum copy");
+    cudaCheck(cudaFree(device), "spectrum free");
+}

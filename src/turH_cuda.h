@@ -52,6 +52,8 @@ typedef struct case_config_t {
   char *writeW;
 } case_config_t;
 
+#include "probes.h"
+
 
 //ONLY FOR NY=NX
 
@@ -121,7 +123,7 @@ float sumElements(float2* buffer);
 //F
 
 void copyVectorField(vectorField u1,vectorField u2);
-void F( vectorField u, vectorField r,float* Delta);
+void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL);
 
 void mpiCheck(int error, const char* function );
 
@@ -245,3 +247,7 @@ extern void calc_D_kernel( vectorField u, float2* t);
 void calc_energy_shell(vectorField u,float2* t,int ks);
 float caclCf(vectorField u,float2* t,int kf, case_config_t *config);
 
+
+void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
+void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components = false);
+double statistics_max_speed_kernel(vectorField physical);

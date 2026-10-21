@@ -47,9 +47,9 @@ void RK3setup(void)
 	set2zero(r.y);
 	set2zero(r.z);
 
-        umax=(float*)malloc(3*sizeof(float));
-        CHECK_CUDART( cudaHostRegister(umax, 3*sizeof(float), 0) );
-        CHECK_CUDART( cudaMalloc( (void**)&umax_d, 3*sizeof(float)) );
+        umax=(float*)malloc(4*sizeof(float));
+        CHECK_CUDART( cudaHostRegister(umax, 4*sizeof(float), 0) );
+        CHECK_CUDART( cudaMalloc( (void**)&umax_d, 4*sizeof(float)) );
 
 	return;
 
@@ -94,36 +94,6 @@ static void calcCascadeFluxes(vectorField u,vectorField a,vectorField b,
   
 }
 
-static void collect_statistics(int step, float time, vectorField u, case_config_t *config){
-
-  float* E=(float*)malloc(sizeof(float));
-  float* D=(float*)malloc(sizeof(float));
-  
-  calc_E(u,AUX,E);
-  calc_D(u,AUX,D);
-  
-  float u_p=sqrt((2.0f/3.0f)*E[0]);	
-  float omega_p=sqrt(REYNOLDS*D[0]);
-  
-  float lambda=sqrt(15.0f*u_p*u_p/(omega_p*omega_p));
-  float eta=pow(REYNOLDS,-3.0f/4.0f)*pow(D[0],-1.0f/4.0f);
-  
-  float Rl=u_p*lambda*REYNOLDS;
-  int kmax=sqrt(2.0f)/3.0f*N;	
-
-	
-  if(RANK == 0){
-    FILE *statfilep = fopen(config->statfile,"a");
-    printf("Appending file %s\n",config->statfile);
-    fprintf(statfilep,"%e,%e,%e,%e,%e,%e,%e,%e,%e\n",
-    	    time,E[0],D[0],u_p,omega_p,eta,lambda,Rl,eta*kmax);
-    fclose(statfilep);
-  }
-
-  free(D);
-  free(E);
-}
-
 static float calcDt(vectorField uw,float Cf){	
 	
 	const float cfl=0.5;
@@ -158,7 +128,7 @@ static float calcDt(vectorField uw,float Cf){
         }
 #endif
 #if 0
-	//float* umax=(float*)malloc(3*sizeof(float));
+	//float* umax=(float*)malloc(4*sizeof(float));
         calcUmax(uw,umax,umax+1,umax+2);
 
 //        if(RANK == 0 /*&& counter%10==0*/){
@@ -376,6 +346,15 @@ int RK3step(vectorField u,float* time, case_config_t *config)
 	float dt=0.0f;
 	float Cf;	
 
+    FILE *statistics_file = open_statistics(config);
+    FILE *spectrum_file = open_energy_spectrum(config);
+    probe_recorder *probes = open_probes(config);
+    flow_statistics stats;
+    turnover_history turnovers = {};
+    budget_history budget = {};
+    FILE *budget_file = open_energy_budget(config);
+    int last_snapshot_step = -1;
+
 	//RK2 time steps	
 	double start_timer;
  
@@ -386,9 +365,10 @@ int RK3step(vectorField u,float* time, case_config_t *config)
 
 
 	//while(time_elapsed < *time){
-	while(counter_in < 3300){
+	while(counter_in < 500){
 	  if(counter_in==1) start_timer=MPI_Wtime();
 	  double timer=MPI_Wtime();
+    const bool sample_statistics = config->stats_every > 0 && counter % config->stats_every == 0;
 START_RANGE("RK3_step",0)
 START_RANGE("frcng_Dealias",1)
 	//Calc forcing	
@@ -418,20 +398,23 @@ END_RANGE
 	//First substep	
 START_RANGE("1st_sub",2)
 START_RANGE("copyVectorField",1)
+    const bool sample_budget = config->budget_enabled && counter % config->budget_every == 0;
+    if (sample_statistics || sample_budget) collect_spectral_statistics(u, &stats, sample_budget, kf);
+    if (sample_statistics) update_turnovers(&stats, time_elapsed, &turnovers);
+    if (sample_budget) write_energy_budget(budget_file, counter, time_elapsed, Cf, &stats, &budget);
+    if (config->spectrum_enabled && counter % config->spectrum_every == 0)
+        write_energy_spectrum(spectrum_file, u, counter, time_elapsed, config->spectrum_components);
+
 	copyVectorField(uw,u);	
 END_RANGE
 START_RANGE("F+Dt",6)
-	dt=Fdt(uw,r,Delta_1,Cf); 
+	dt=Fdt(uw,r,Delta_1,Cf,sample_statistics ? &stats.max_speed : NULL,probes);
 END_RANGE
 //START_RANGE("Dt",2)
 //	dt=calcDt(uw,Cf);	
 //END_RANGE
-	if( counter%config->stats_every == 0 ){
-START_RANGE("statistics",0)
-	  if (RANK == 0){ printf("Computing statistics.\n");}
-	  collect_statistics(counter,time_elapsed,u,config);
-END_RANGE
-	}
+    if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
+    write_probes(probes, counter, time_elapsed, dt);
 START_RANGE("RK1",5)
 	RK3_step_1(u,uw,r,REYNOLDS,dt,Cf,kf,0);
 END_RANGE
@@ -488,20 +471,28 @@ timer = MPI_Wtime()-timer;
 	}
 
 	//Write movie data
-	if(counter%30==0){
-	writeU(u,counter/30,time_elapsed,"./",config);
-	}
+    if (config->snapshots_every > 0 && counter % config->snapshots_every == 0) {
+        // Use the actual simulation step so interval changes cannot alias indices.
+        writeU(u,counter,time_elapsed,"./",config);
+        last_snapshot_step = counter;
+    }
 
 
 	}
 
-	writeU(u,counter/30,time_elapsed,"./",config);
+    if (config->snapshots_write_final && last_snapshot_step != counter)
+        writeU(u,counter,time_elapsed,"./",config);
 
 	
   double total_timer=MPI_Wtime()-start_timer;
   if(RANK==0){
           printf("\nTotal time: %3.6f sec, Average: %3.6f sec/iter \n\n",total_timer,total_timer/(double)(counter-1));
 	}
+    close_probes(probes);
+    close_statistics(statistics_file);
+    close_statistics(spectrum_file);
+    close_statistics(budget_file);
+
 	*time=time_elapsed;
 
 	writeTime(counter,time_elapsed);

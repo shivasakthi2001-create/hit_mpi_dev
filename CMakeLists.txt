@@ -48,7 +48,8 @@ set(HIT_CPU_SOURCES
     src/RK2.c
     src/RK3.c
     src/setUp.c
-    src/statistics.c)
+    src/statistics.c
+    src/probes.c)
 set(HIT_CUDA_SOURCES
     src/calc_conv_rotor_new.cu
     src/calcT_kernel.cu
@@ -62,6 +63,7 @@ set(HIT_CUDA_SOURCES
     src/RK3_kernels.cu
     src/routineCheck.cu
     src/statisticsKernels.cu
+    src/probeKernels.cu
     src/transpose_kernels.cu)
 
 foreach(_source IN LISTS HIT_CPU_SOURCES HIT_CUDA_SOURCES)
@@ -93,3 +95,30 @@ set_target_properties(hitMPI PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 
 message(STATUS "HIT configuration: NSS=${HIT_NSS}, RES=${HIT_RES}")
 message(STATUS "CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
+
+option(HIT_BUILD_STATISTICS_TESTS "Build analytic CUDA/MPI statistics regression" OFF)
+if(HIT_BUILD_STATISTICS_TESTS)
+    set(_probe_integration_cpu ${HIT_CPU_SOURCES})
+    list(REMOVE_ITEM _probe_integration_cpu src/main.c)
+    add_executable(probe_integration_test
+        tests/probe_integration_test.cpp ${_probe_integration_cpu} ${HIT_CUDA_SOURCES})
+    target_include_directories(probe_integration_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
+    target_compile_definitions(probe_integration_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_link_libraries(probe_integration_test PRIVATE
+        MPI::MPI_CXX CUDA::cudart CUDA::cufft CUDA::cublas CUDA::cuda_driver
+        ${HDF5_LIBRARIES} libconfig::libconfig)
+    set_target_properties(probe_integration_test PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+    add_executable(probe_test tests/probe_test.cu src/probeKernels.cu)
+    target_include_directories(probe_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
+    target_compile_definitions(probe_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_link_libraries(probe_test PRIVATE
+        MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
+    add_executable(statistics_test tests/statistics_test.cu src/statisticsKernels.cu)
+    target_include_directories(statistics_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
+    target_compile_definitions(statistics_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_link_libraries(statistics_test PRIVATE
+        MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
+endif()
