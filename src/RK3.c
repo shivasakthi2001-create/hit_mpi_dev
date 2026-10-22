@@ -47,9 +47,9 @@ void RK3setup(void)
 	set2zero(r.y);
 	set2zero(r.z);
 
-        umax=(float*)malloc(4*sizeof(float));
-        CHECK_CUDART( cudaHostRegister(umax, 4*sizeof(float), 0) );
-        CHECK_CUDART( cudaMalloc( (void**)&umax_d, 4*sizeof(float)) );
+        umax=(float*)malloc(10*sizeof(float));
+        CHECK_CUDART( cudaHostRegister(umax, 10*sizeof(float), 0) );
+        CHECK_CUDART( cudaMalloc( (void**)&umax_d, 10*sizeof(float)) );
 
 	return;
 
@@ -94,88 +94,26 @@ static void calcCascadeFluxes(vectorField u,vectorField a,vectorField b,
   
 }
 
-static float calcDt(vectorField uw,float Cf){	
-	
-	const float cfl=0.5;
-	float dt=0.0f;
-
-	float dtc=0.0f;	
-	float dtf=0.0f;
-	float dtv=0.0f;	
-	
-	float N3= (float) N*N*N;
-#if 0
-        float* uwx = (float*)malloc(2*NXSIZE*NY*NZ*sizeof(float));
-        float* uwy = (float*)malloc(2*NXSIZE*NY*NZ*sizeof(float));
-        float* uwz = (float*)malloc(2*NXSIZE*NY*NZ*sizeof(float));
-        CHECK_CUDART( cudaMemcpy( uwx, (float*)uw.x,2*NXSIZE*NY*NZ*sizeof(float), cudaMemcpyDeviceToHost) );
-        CHECK_CUDART( cudaMemcpy( uwy, (float*)uw.y,2*NXSIZE*NY*NZ*sizeof(float), cudaMemcpyDeviceToHost) );
-        CHECK_CUDART( cudaMemcpy( uwz, (float*)uw.z,2*NXSIZE*NY*NZ*sizeof(float), cudaMemcpyDeviceToHost) );
-
-        for(int i=0; i<3; i++) umax[i] = 0.f;
-
-        for(int i=0; i<2*NXSIZE*NY*NZ; i++){
-           if(fabs(uwx[i]) > umax[0]) umax[0] = uwx[i];
-           if(fabs(uwy[i]) > umax[1]) umax[1] = uwy[i];
-           if(fabs(uwz[i]) > umax[2]) umax[2] = uwz[i]; 
-        }	
-        free(uwx); free(uwy); free(uwz);
-
-        reduceMAX(&umax[0],&umax[1],&umax[2]);
-
-        if(RANK == 0 /*&& counter%10==0*/){
-        printf("\nCPU: Vmax=( %3.8f, %3.8f, %3.8f )\n",umax[0]/N3,umax[1]/N3,umax[2]/N3);
-        }
-#endif
-#if 0
-	//float* umax=(float*)malloc(4*sizeof(float));
-        calcUmax(uw,umax,umax+1,umax+2);
-
-//        if(RANK == 0 /*&& counter%10==0*/){
-//        printf("\nOLD: Vmax=( %3.8f, %3.8f, %3.8f )\n",umax[0]/N3,umax[1]/N3,umax[2]/N3);
-//        }
-//#endif
-//#if 0
-#else
-        calc_Umax2(uw, (float*)aux_dev[0]);
-
-        CHECK_CUDART( cudaMemcpy(umax,(float*)aux_dev[0],3*sizeof(float),cudaMemcpyDeviceToHost) );
-
-        //MPI REDUCE
-        reduceMAX(&umax[0],&umax[1],&umax[2]);	
-#endif
-	float c=(fabs(umax[0]/N3)+fabs(umax[1]/N3)+fabs(umax[2]/N3));
-	
-	dtc=cfl/((N/3.0f)*c);	
-	dtv=cfl*REYNOLDS/((N/3.0f)*(N/3.0f));
-	dtf=cfl/Cf;	
-
-	if(RANK == 0 /*&& counter%10==0*/){
-	printf("\nVmax=( %3.8f, %3.8f, %3.8f )\n",umax[0]/N3,umax[1]/N3,umax[2]/N3);
-	}
-	
-	dt=fmin(dtc,dtv);
-	dt=fmin(dt,dtf);
-
-	//free(umax);
-
-	return dt;
-
-}
-
 static void readTime(int* counter,double* time){
 
   FILE* fp;
+  if(RANK==0) {
   fp=fopen("./timeCounter.out","r");
   if (fp == NULL) {
     	printf("No time file");
   *counter=0;
   *time=0.0;
   }else{
-  fscanf(fp,"%d\n",counter);
-  fscanf(fp,"%lf\n",time);
+  if(fscanf(fp,"%d",counter)!=1 || fscanf(fp,"%lf",time)!=1 ||
+     *counter<0 || !isfinite(*time) || *time<0) {
+    fprintf(stderr,"Invalid timeCounter.out: expected nonnegative step and finite time\n");
+    MPI_Abort(MPI_COMM_WORLD,1); abort();
+  }
   fclose(fp);
   }
+  }
+  mpiCheck(MPI_Bcast(counter,1,MPI_INT,0,MPI_COMM_WORLD),"restart counter");
+  mpiCheck(MPI_Bcast(time,1,MPI_DOUBLE,0,MPI_COMM_WORLD),"restart time");
        	
   
 }
@@ -185,7 +123,7 @@ static void writeTime(int counter,double time){
   FILE* fp;
   fp=fopen("./timeCounter.out","w");
   fprintf(fp,"%d\n",counter);
-  fprintf(fp,"%lf\n",time);
+  fprintf(fp,"%.17g\n",time);
   fclose(fp);
 
 }
@@ -356,7 +294,7 @@ int RK3step(vectorField u,float* time, case_config_t *config)
     int last_snapshot_step = -1;
 
 	//RK2 time steps	
-	double start_timer;
+	double start_timer=MPI_Wtime();
  
 	if (config->tauS){
 	  //	  calcCascadeFluxes(u,uw,r,AUX,time_elapsed,counter,config);
@@ -364,9 +302,9 @@ int RK3step(vectorField u,float* time, case_config_t *config)
 
 
 
-	//while(time_elapsed < *time){
-	while(counter_in < 500){
-	  if(counter_in==1) start_timer=MPI_Wtime();
+    if(RANK==0) printf("\nRun limits: end time %.17g, maximum %d additional steps\n",config->time,config->max_steps);
+	while(counter_in < config->max_steps && time_elapsed < config->time){
+	  if(counter_in==1) start_timer=MPI_Wtime(); // Exclude the first step from steady-state timing.
 	  double timer=MPI_Wtime();
     const bool sample_statistics = config->stats_every > 0 && counter % config->stats_every == 0;
 START_RANGE("RK3_step",0)
@@ -408,11 +346,23 @@ START_RANGE("copyVectorField",1)
 	copyVectorField(uw,u);	
 END_RANGE
 START_RANGE("F+Dt",6)
-	dt=Fdt(uw,r,Delta_1,Cf,sample_statistics ? &stats.max_speed : NULL,probes);
+	dt=Fdt(uw,r,Delta_1,Cf,config->CFL,sample_statistics ? &stats.max_speed : NULL,probes,
+        sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL);
 END_RANGE
-//START_RANGE("Dt",2)
-//	dt=calcDt(uw,Cf);	
-//END_RANGE
+    if (!isfinite(dt) || dt<=0) {
+        fprintf(stderr,"RK3 requires a finite positive timestep; got %.9g\n",dt);
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    const double remaining=config->time-time_elapsed;
+    const bool reaches_end=(double)dt>=remaining;
+    if (reaches_end) {
+        dt=(float)remaining;
+        if((double)dt>remaining) dt=nextafterf(dt,0.0f);
+    }
+    if (dt<=0) {
+        fprintf(stderr,"Remaining simulation time is too small for a float timestep\n");
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
     write_probes(probes, counter, time_elapsed, dt);
 START_RANGE("RK1",5)
@@ -456,7 +406,9 @@ START_RANGE("imposeSymetry",5)
 END_RANGE	
 	counter++;
         counter_in++;
-	time_elapsed+=(double)dt;
+    // The integrator uses float dt; keep the final clock at the double-precision
+    // requested endpoint rather than taking another step for float roundoff.
+    time_elapsed=reaches_end ? config->time : time_elapsed+(double)dt;
 END_RANGE
 timer = MPI_Wtime()-timer;
 	if(RANK==0 /*&& counter%10==0*/){
@@ -486,7 +438,7 @@ timer = MPI_Wtime()-timer;
 	
   double total_timer=MPI_Wtime()-start_timer;
   if(RANK==0){
-          printf("\nTotal time: %3.6f sec, Average: %3.6f sec/iter \n\n",total_timer,total_timer/(double)(counter-1));
+          printf("\nTotal time: %3.6f sec, Average: %3.6f sec/iter \n\n",total_timer,total_timer/(double)(counter_in>1 ? counter_in-1 : 1));
 	}
     close_probes(probes);
     close_statistics(statistics_file);
@@ -495,7 +447,11 @@ timer = MPI_Wtime()-timer;
 
 	*time=time_elapsed;
 
-	writeTime(counter,time_elapsed);
+    if(RANK==0) {
+        printf("Stopped after %d additional steps: %s (time %.17g, step %d)\n",
+               counter_in,time_elapsed>=config->time ? "simulation time limit reached" : "step limit reached",time_elapsed,counter);
+        writeTime(counter,time_elapsed);
+    }
 
         printf("final_time=%d,%e",counter,time_elapsed);
 	

@@ -39,7 +39,7 @@ typedef struct { float2* x;float2* y;float2* z;} vectorField;
 
 typedef struct case_config_t {
   float CFL;
-  float time;
+  double time; // Absolute simulation end time.
   float resolution;
   int forcing;
   int stats_every;
@@ -50,6 +50,7 @@ typedef struct case_config_t {
   char *writeU;
   char *writeV;
   char *writeW;
+  int max_steps; // Maximum additional full steps in this invocation.
 } case_config_t;
 
 #include "probes.h"
@@ -123,7 +124,7 @@ float sumElements(float2* buffer);
 //F
 
 void copyVectorField(vectorField u1,vectorField u2);
-void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL);
+void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL);
 
 void mpiCheck(int error, const char* function );
 
@@ -250,4 +251,4 @@ float caclCf(vectorField u,float2* t,int kf, case_config_t *config);
 
 void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
 void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components = false);
-double statistics_max_speed_kernel(vectorField physical);
+double statistics_max_speed_kernel(vectorField physical, double *minimum = NULL, double *maximum = NULL);

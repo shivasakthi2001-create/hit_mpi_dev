@@ -18,7 +18,7 @@ void kernelCheck(cudaError_t result, const char *where, int check) {
     if (check) cudaCheck(cudaGetLastError(), where);
 }
 static void near(double value, double expected, const char *name) {
-    if (fabs(value-expected) > 2.e-6 * fmax(1.0, fabs(expected))) {
+    if (!isfinite(value) || fabs(value-expected) > 2.e-6 * fmax(1.0, fabs(expected))) {
         fprintf(stderr, "rank %d %s: %.17g != %.17g\n", RANK, name, value, expected);
         MPI_Abort(MPI_COMM_WORLD, 2);
     }
@@ -134,6 +134,26 @@ int main(int argc, char **argv) {
     MPI_Allreduce(&actual_local, &actual, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     MPI_Allreduce(&expected_local, &expected, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     near(actual, expected, "maximum speed excluding padding");
+
+    // Signed extrema must work for positive-only and negative-only fields,
+    // across rank boundaries, with poisoned FFT padding and empty GPU blocks.
+    for(int sign=-1;sign<=1;sign+=2) {
+        double expected_lo[3]={INFINITY,INFINITY,INFINITY},expected_hi[3]={-INFINITY,-INFINITY,-INFINITY};
+        for(int c=0;c<3;++c) {
+            float *v=(float *)host[c].data();
+            for(size_t h=0;h<2*count;++h) v[h]=NAN;
+            for(int i=0;i<NXSIZE;++i) for(int j=0;j<NY;++j) for(int k=0;k<N;++k) {
+                size_t h=((size_t)i*NY+j)*(2*NZ)+k;
+                double value=sign*(c+1+(i+IGLOBAL)/(double)N+k/(double)(N*N));
+                v[h]=value*n3;
+                double rounded=v[h]/(double)n3;
+                expected_lo[c]=fmin(expected_lo[c],rounded);expected_hi[c]=fmax(expected_hi[c],rounded);
+            }
+            cudaCheck(cudaMemcpy(device[c],host[c].data(),count*sizeof(float2),cudaMemcpyHostToDevice),"copy signed physical");
+        }
+        double lo[3],hi[3]; statistics_max_speed_kernel(u,lo,hi);
+        for(int c=0;c<3;++c) {near(lo[c],expected_lo[c],"signed local minimum");near(hi[c],expected_hi[c],"signed local maximum");}
+    }
 
     // Uniform mean flow has exactly zero turbulent energy and dissipation.
     for (int c=0; c<3; ++c) {

@@ -35,7 +35,7 @@ void calc_D( vectorField u, float2* t,float* D){
 static const char statistics_header[] =
     "time,tke,mean_dissipation,u_rms,vorticity_rms,kolmogorov_length,"
     "taylor_length,taylor_reynolds,kmax_eta,mean_u,mean_v,mean_w,"
-    "variance_u,variance_v,variance_w,max_speed,dt,integral_length,turnover_time,accumulated_turnovers\n";
+    "variance_u,variance_v,variance_w,max_speed,dt,integral_length,turnover_time,accumulated_turnovers,min_u,max_u,min_v,max_v,min_w,max_w\n";
 
 static void statistics_error(const char *message) {
     fprintf(stderr, "Statistics: %s\n", message);
@@ -96,12 +96,19 @@ void collect_spectral_statistics(vectorField u, flow_statistics *stats, bool bud
 
 }
 
-void collect_physical_statistics(vectorField physical, double *max_speed) {
+void collect_physical_statistics(vectorField physical, double *max_speed, double *minimum, double *maximum) {
     // Called by the nonlinear RHS once all velocity components are physical.
     // The kernel reads the phase-shifted grid and excludes CUFFT row padding.
-    const double maximum = statistics_max_speed_kernel(physical);
-    mpiCheck(MPI_Allreduce(&maximum, max_speed, 1, MPI_DOUBLE, MPI_MAX,
-                          MPI_COMM_WORLD), "statistics maximum speed");
+    double lo[3], hi[3], local[7], global[7];
+    local[0]=statistics_max_speed_kernel(physical,lo,hi);
+    for(int c=0;c<3;++c) {local[1+c]=-lo[c]; local[4+c]=hi[c];}
+    mpiCheck(MPI_Allreduce(local, global, 7, MPI_DOUBLE, MPI_MAX,
+                          MPI_COMM_WORLD), "statistics velocity extrema");
+    *max_speed=global[0];
+    for(int c=0;c<3;++c) {
+        if(minimum) minimum[c]=-global[1+c];
+        if(maximum) maximum[c]=global[4+c];
+    }
 }
 
 void write_statistics(FILE *file, double time, double dt, const flow_statistics *stats) {
@@ -115,13 +122,15 @@ void write_statistics(FILE *file, double time, double dt, const flow_statistics 
     const double kmax = sqrt(2.0) * N / 3.0;
     if (fprintf(file,
                 "%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,"
-                "%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e\n",
+                "%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e,%.17e\n",
                 time, energy, dissipation, u_rms, omega_rms, eta, lambda,
                 u_rms * lambda * REYNOLDS, kmax * eta,
                 stats->mean[0], stats->mean[1], stats->mean[2],
                 stats->variance[0], stats->variance[1], stats->variance[2],
                 stats->max_speed, dt, stats->integral_length, stats->turnover_time,
-                stats->accumulated_turnovers) < 0 || fflush(file) != 0)
+                stats->accumulated_turnovers,
+                stats->minimum[0], stats->maximum[0], stats->minimum[1], stats->maximum[1],
+                stats->minimum[2], stats->maximum[2]) < 0 || fflush(file) != 0)
         statistics_error("cannot write statistics sample");
 }
 

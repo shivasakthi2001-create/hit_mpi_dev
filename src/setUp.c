@@ -182,10 +182,72 @@ void starSimulation(void){
 	  config_destroy(&config);
 	  return;
 	}
+    // Match the runtime configuration to the constants used by every kernel.
+    config_setting_t *nss_setting=config_lookup(&config,"application.NSS");
+    config_setting_t *res_setting=config_lookup(&config,"application.RES");
+    if(!nss_setting || config_setting_type(nss_setting)!=CONFIG_TYPE_INT ||
+       config_setting_get_int(nss_setting)<=0) {
+        if(RANK==0) fprintf(stderr,"ERROR: application.NSS is required and must be a positive integer (compiled NSS=%d)\n",NSS);
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    const int configured_nss=config_setting_get_int(nss_setting);
+    if(!res_setting || (config_setting_type(res_setting)!=CONFIG_TYPE_FLOAT &&
+                        config_setting_type(res_setting)!=CONFIG_TYPE_INT)) {
+        if(RANK==0) fprintf(stderr,"ERROR: application.RES is required and must be a finite positive number (compiled RES=%.17g)\n",(double)RES);
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    const double configured_res=config_setting_type(res_setting)==CONFIG_TYPE_FLOAT ?
+        config_setting_get_float(res_setting) : config_setting_get_int(res_setting);
+    if(!isfinite(configured_res) || configured_res<=0) {
+        if(RANK==0) fprintf(stderr,"ERROR: application.RES must be finite and positive; configured=%.17g, compiled=%.17g\n",configured_res,(double)RES);
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    if(configured_nss!=NSS || configured_res!=(double)RES) {
+        if(RANK==0) {
+            fprintf(stderr,"ERROR: configuration does not match this executable:\n"
+                           "  application.NSS: configured=%d, compiled=%d\n"
+                           "  application.RES: configured=%.17g, compiled=%.17g\n"
+                           "Rebuild with matching HIT_NSS/HIT_RES or use a matching run.conf. Simulation aborted.\n",
+                    configured_nss,NSS,configured_res,(double)RES);
+            fflush(stderr);
+        }
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    config_setting_t *cfl_setting=config_lookup(&config,"application.CFL");
+    if(!cfl_setting || (config_setting_type(cfl_setting)!=CONFIG_TYPE_FLOAT &&
+                       config_setting_type(cfl_setting)!=CONFIG_TYPE_INT)) {
+        fprintf(stderr,"application.CFL is required and must be a finite positive number\n");
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    const double requested_cfl=config_setting_type(cfl_setting)==CONFIG_TYPE_FLOAT ?
+        config_setting_get_float(cfl_setting) : config_setting_get_int(cfl_setting);
+    const float cfl=(float)requested_cfl;
+    if(!isfinite(requested_cfl) || !isfinite(cfl) || cfl<=0) {
+        fprintf(stderr,"application.CFL must be finite, positive, and representable as a float\n");
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    // Run limits are required: never silently substitute a duration or step count.
+    config_setting_t *end_setting=config_lookup(&config,"application.time");
+    config_setting_t *steps_setting=config_lookup(&config,"application.max_steps");
+    double end_time=0;
+    int max_steps=0;
+    if (!end_setting || (config_setting_type(end_setting)!=CONFIG_TYPE_FLOAT &&
+                         config_setting_type(end_setting)!=CONFIG_TYPE_INT)) {
+        fprintf(stderr,"application.time is required and must be a nonnegative finite number\n");
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    end_time=config_setting_type(end_setting)==CONFIG_TYPE_FLOAT ?
+        config_setting_get_float(end_setting) : config_setting_get_int(end_setting);
+    if (!isfinite(end_time) || end_time<0 || !steps_setting ||
+        config_setting_type(steps_setting)!=CONFIG_TYPE_INT ||
+        (max_steps=config_setting_get_int(steps_setting))<0) {
+        fprintf(stderr,"application.time must be finite and >= 0; application.max_steps is required and must be an integer >= 0\n");
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
 	case_config_t case_config = {
-	  (float) config_setting_get_float(config_lookup(&config,"application.CFL")),
-	  (float) config_setting_get_float(config_lookup(&config,"application.time")),
-	  (float) config_setting_get_float(config_lookup(&config,"application.RES")),
+	  cfl,
+	  end_time,
+	  (float)configured_res,
 	  (int) config_setting_get_bool(config_lookup(&config,"application.forcing")),
 	  (int) config_setting_get_bool(config_lookup(&config,"application.tauS")),
 	  (int) config_setting_get_int(config_lookup(&config,"application.stats_every")),
@@ -198,6 +260,8 @@ void starSimulation(void){
 	  (char *) config_setting_get_string(config_lookup(&config,"application.write.V")),
 	  (char *) config_setting_get_string(config_lookup(&config,"application.write.W")),
 	};
+
+    case_config.max_steps=max_steps;
 
     // Spectrum collection is independent of scalar statistics and probes.
     case_config.spectrum_enabled = 0;
@@ -228,6 +292,9 @@ void starSimulation(void){
     config_lookup_bool(&config, "application.probes.enabled", &case_config.probes_enabled);
     config_lookup_string(&config, "application.probes.file", &case_config.probe_file);
     config_lookup_int(&config, "application.probes.interpolation_order", &case_config.probe_order);
+
+	// Initialize CUDA/FFT resources after validating the configuration.
+    setUp();
 
 	//Size
 		
@@ -281,7 +348,7 @@ void starSimulation(void){
 	//RK integration
 	
 
-	float time = (float) config_setting_get_float(config_lookup(&config,"application.time"));
+	float time = (float)case_config.time;
 
 	int counter=0;
 

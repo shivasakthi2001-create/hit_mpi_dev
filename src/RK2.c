@@ -72,8 +72,9 @@ static float calcDt(vectorField uw,vectorField u, case_config_t *config){
 int RK2step(vectorField u,float* time, case_config_t *config)
 {
 	
-	static float time_elapsed=0.0f;
-	static int counter=0;	
+	static double time_elapsed=0.0;
+	static int counter=0;
+    int counter_in=0;
 
 	float pi=acos(-1.0f);
 	float om=2.0f*pi/N;	
@@ -99,7 +100,7 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 
 	//RK2 time steps	
 
-	while(time_elapsed < *time){
+	while(counter_in < config->max_steps && time_elapsed < config->time){
 
 	//Calc forcing	
 	  if(config->forcing){
@@ -136,9 +137,18 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 
 	copyVectorField(uw,u);	
 
-	F(uw,r,Delta_1,sample_statistics ? &stats.max_speed : NULL,probes);
+	F(uw,r,Delta_1,sample_statistics ? &stats.max_speed : NULL,probes,
+        sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL);
 
-	dt=calcDt(uw,u,config);	
+	dt=calcDt(uw,u,config);
+    if(!isfinite(dt) || dt<=0) {fprintf(stderr,"Invalid RK2 timestep\n");MPI_Abort(MPI_COMM_WORLD,1);abort();}
+    const double remaining=config->time-time_elapsed;
+    const bool reaches_end=(double)dt>=remaining;
+    if(reaches_end) {
+        dt=(float)remaining;
+        if((double)dt>remaining) dt=nextafterf(dt,0.0f);
+    }
+    if(dt<=0) {fprintf(stderr,"Remaining time is too small for a float timestep\n");MPI_Abort(MPI_COMM_WORLD,1);abort();}
 
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
     write_probes(probes, counter, time_elapsed, dt);
@@ -158,7 +168,8 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	imposeSymetry(u);}	
 
 	counter++;
-	time_elapsed+=dt;
+    counter_in++;
+    time_elapsed=reaches_end ? config->time : time_elapsed+(double)dt;
 
 	if(RANK==0){
 	  printf("Timestep: %d, ",counter);

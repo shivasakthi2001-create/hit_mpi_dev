@@ -20,9 +20,8 @@ void copyVectorField(vectorField u1,vectorField u2){
 
 }
 
-float Fdt( vectorField u, vectorField r,float* Delta,float Cf, double *max_speed, probe_recorder *probes)
+float Fdt( vectorField u, vectorField r,float* Delta,float Cf, float cfl, double *max_speed, probe_recorder *probes, double *minimum, double *maximum)
 {
-        const float cfl=0.5;
         float dt=0.0f;
 
         float dtc=0.0f;
@@ -65,11 +64,13 @@ START_RANGE("FFT",4)
         fftBack1T_B(u.z,2);
         if (probes) sample_probes(u, Delta, probes);
 ///*
-        CHECK_CUDART( cudaMemsetAsync(umax_d, 0, (max_speed ? 4 : 3)*sizeof(float), compute_stream) );
+        // Encode minima as maxima of -u, allowing one MPI_MAX for all extrema.
+        static const float initial[10] = {0,0,0,0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
+        CHECK_CUDART( cudaMemcpyAsync(umax_d, initial, (max_speed ? 10 : 3)*sizeof(float), cudaMemcpyHostToDevice, compute_stream) );
         calc_Umax2(u, umax_d, max_speed != NULL);
         CHECK_CUDART( cudaEventRecord(events[0],compute_stream) );
         CHECK_CUDART( cudaStreamWaitEvent(d2h_stream,events[0],0) );
-        CHECK_CUDART( cudaMemcpyAsync(umax,umax_d,(max_speed ? 4 : 3)*sizeof(float),cudaMemcpyDeviceToHost, d2h_stream) );
+        CHECK_CUDART( cudaMemcpyAsync(umax,umax_d,(max_speed ? 10 : 3)*sizeof(float),cudaMemcpyDeviceToHost, d2h_stream) );
         CHECK_CUDART( cudaEventRecord(events[999],d2h_stream) );
 //cudaDeviceSynchronize();
 //*/
@@ -107,9 +108,15 @@ START_RANGE("REDUCE",4)
 //cudaDeviceSynchronize();
         reduceMAX(&umax[0],&umax[1],&umax[2]);
         if (max_speed) {
-            const double local_speed = umax[3];
-            mpiCheck(MPI_Allreduce(&local_speed, max_speed, 1, MPI_DOUBLE, MPI_MAX,
-                                  MPI_COMM_WORLD), "statistics maximum speed");
+            double local[7], global[7];
+            for (int c=0; c<7; ++c) local[c]=umax[3+c];
+            mpiCheck(MPI_Allreduce(local, global, 7, MPI_DOUBLE, MPI_MAX,
+                                  MPI_COMM_WORLD), "statistics velocity extrema");
+            *max_speed=global[0];
+            for (int c=0; c<3; ++c) {
+                if (minimum) minimum[c]=-global[1+c];
+                if (maximum) maximum[c]=global[4+c];
+            }
         }
 END_RANGE
         float c=(fabs(umax[0]/N3)+fabs(umax[1]/N3)+fabs(umax[2]/N3));
@@ -128,7 +135,7 @@ END_RANGE
 }
 
 
-void F( vectorField u, vectorField r,float* Delta, double *max_speed, probe_recorder *probes)
+void F( vectorField u, vectorField r,float* Delta, double *max_speed, probe_recorder *probes, double *minimum, double *maximum)
 {
 	
 	// Calculate vorticity w and move u to u_w workarray	
@@ -200,7 +207,7 @@ START_RANGE("FFT",4)
         if (probes) sample_probes(u, Delta, probes);
         // Sample the first-substep physical velocity already used by the RHS.
         // Later substeps and steps without statistics pass NULL.
-        if (max_speed) collect_physical_statistics(u, max_speed);
+        if (max_speed) collect_physical_statistics(u, max_speed, minimum, maximum);
         fftBack1T_B(aux_dev[0],5);
 
         calc_conv_rotor_12(r,u,aux_dev[0]);

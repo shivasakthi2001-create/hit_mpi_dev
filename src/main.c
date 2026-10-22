@@ -39,8 +39,7 @@ int main(int argc, char *argv[])
 	
 	//printf("\n(RANK,IGLOBAL)=(%d,%d)\n",RANK,IGLOBAL);
 	
-	//CUDA SET UP
-	setUp();
+	// CUDA setup follows configuration validation inside starSimulation().
 	
 
 	//start

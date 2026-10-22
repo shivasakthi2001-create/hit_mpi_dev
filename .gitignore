@@ -3,3 +3,9 @@
 /output/
 *.o
 hitMPI
+
+# Python comparison-tool caches and default generated plots.
+__pycache__/
+/statistics-comparison/
+/statistics-and-plots
+/runs

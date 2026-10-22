@@ -26,17 +26,29 @@ static __global__ void calcUmaxKernel(const float2 * __restrict data, const floa
   float2 max={0.f,0.f};
   //const int stride = UMAX_BLK*gridDim.x;
   if (blockIdx.y == 3) {
-    // Optional statistics result in the same launch and D2H transfer as CFL.
-    // The other three channels retain the existing component-maximum logic.
+    // Speed and signed component extrema share this physical-field pass.
+    __shared__ float extrema[7][UMAX_BLK];
+    float values[7]={0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
     const double norm = 1.0 / ((double)N*N*N);
     const size_t points = (size_t)elements / NZ * N;
     for (size_t q=threadIdx.x+blockIdx.x*UMAX_BLK; q<points; q+=(size_t)UMAX_BLK*UMAX_GRD) {
       const size_t h = (q/N)*(2*NZ)+q%N;
-      const double x = ((const float *)data)[h]*norm;
-      const double y = ((const float *)uy)[h]*norm;
-      const double z = ((const float *)uz)[h]*norm;
-      max.x = fmaxf(max.x, (float)sqrt(x*x+y*y+z*z));
+      const double v[3]={((const float *)data)[h]*norm, ((const float *)uy)[h]*norm, ((const float *)uz)[h]*norm};
+      values[0]=fmaxf(values[0],(float)sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]));
+      for(int c=0;c<3;++c) {
+        values[1+c]=fmaxf(values[1+c],(float)-v[c]);
+        values[4+c]=fmaxf(values[4+c],(float)v[c]);
+      }
     }
+    for(int c=0;c<7;++c) extrema[c][threadIdx.x]=values[c];
+    __syncthreads();
+    for(int offset=UMAX_BLK/2;offset>0;offset/=2) {
+      if(threadIdx.x<offset) for(int c=0;c<7;++c)
+        extrema[c][threadIdx.x]=fmaxf(extrema[c][threadIdx.x],extrema[c][threadIdx.x+offset]);
+      __syncthreads();
+    }
+    if(threadIdx.x==0) for(int c=0;c<7;++c) atomicMax(&temp[3+c],extrema[c][0]);
+    return;
   } else {
   data += blockIdx.y*elements;
   for(index=threadIdx.x+blockIdx.x*UMAX_BLK; index<elements; index+=UMAX_BLK*UMAX_GRD)

@@ -33,6 +33,7 @@ change the velocity or the time stepping.
 | variance_u, variance_v, variance_w | Spatial means of (u_i - mean_i)^2 |
 | max_speed | max_grid sqrt(u^2 + v^2 + w^2) on the first substep's phase-shifted physical grid, excluding FFT padding |
 | dt | Upcoming time step length |
+| min_u, max_u, min_v, max_v, min_w, max_w | Signed minimum and maximum of each physical velocity component over all MPI ranks |
 | integral_length | (3*pi/4) * sum(E_mode / abs(k)) / tke, excluding k=0 |
 | turnover_time | integral_length / u_rms |
 | accumulated_turnovers | Trapezoidal integral of 1/turnover_time between statistics samples |
@@ -44,7 +45,7 @@ are collected before the first nonlinear RHS evaluation. Maximum speed is
 collected inside that evaluation, immediately after the existing inverse FFT
 has made all three velocity components available in physical space. Only the
 first substep of a sampled step requests this reduction. RK3 extends its existing
-`calc_Umax2` CFL reduction with an optional fourth result for speed magnitude,
+`calc_Umax2` CFL reduction with an optional physical channel for speed magnitude and signed component extrema,
 reusing its GPU launch, device buffer, and asynchronous host transfer. The three
 component maxima used for CFL retain their existing calculation. No statistics-specific
 velocity copy or inverse FFT is performed.
@@ -250,11 +251,11 @@ With scalar statistics, total plus component spectra, and energy budgets every
 
 | Output | Approximate size (decimal units) |
 | --- | --- |
-| Scalar CSV, 100 rows of 20 columns | 0.048 MB |
+| Scalar CSV, 100 rows of 26 columns | 0.063 MB |
 | Spectrum CSV, 100 x 444 rows, total plus 3 components | 5.662 MB |
 | Budget CSV, 100 rows | 0.025 MB |
 | Probe HDF5, 500 frames | 1.691 MB (measured prior run) |
-| Combined diagnostics | 7.426 MB (7.08 MiB) |
+| Combined diagnostics | 7.441 MB (7.10 MiB) |
 
 These are diagnostic outputs only. Existing RK3 snapshot writing every 30 steps
 leaves 16 snapshot files for this run (the final write replaces snapshot index
@@ -320,9 +321,9 @@ u plane. Its hardcoded 1024 prefix does not describe the grid resolution. These
 snapshots are not complete three-component restart fields. The separately
 configured final U/V/W HDF5 outputs contain complete components.
 
-RK3 still uses a hardcoded 500-step loop; application.time does not determine its
+RK3 uses application.max_steps and application.time to determine its
 step count. Snapshot cadence and diagnostic sampling intervals are configurable
-independently of this limit.
+independently of these limits.
 
 Audit coverage includes analytic statistics, probes and full FFT/F/Fdt integration
 on 1,2,4 MPI ranks, independent NumPy Fourier/physical-space references at N=512,
@@ -330,3 +331,154 @@ and direct checks of all 245 exported temporal-autocorrelation lag bins. The F
 and Fdt maximum-speed paths are both checked against CPU reductions of the
 actual shifted physical grid. These checks validate the collection formulas and
 sampling; they do not make the initial Fourier symmetry defect disappear.
+
+## Plot and compare statistics from multiple runs
+
+`tools/compare_statistics.py` reads two or more header-bearing numeric CSV files,
+including scalar `.dat` outputs. It requires Python 3.10+, NumPy and Matplotlib:
+
+```sh
+python -m pip install numpy matplotlib
+python tools/compare_statistics.py runA.csv runB.csv runC.csv --labels A B C --stats tke mean_dissipation max_speed dt --output-dir comparison
+```
+
+Every selected statistic gets one overlay figure containing all runs and one
+figure with the difference curves. PNG and SVG are exported by default. Each
+statistic also gets a differences CSV with run/reference labels, x coordinate,
+both aligned values, and the resulting difference. comparison_summary.json
+records the input paths, selection, alignment, comparison pairs, selected spectrum
+times and maximum absolute differences. Input files are opened read-only. Existing
+plots in the chosen output directory are replaced when re-running the command.
+
+Select columns using --stats (space or comma separated), or combine groups:
+--energy, --velocity, --length-scales, --turnover, --budget, --spectra,
+--autocorrelation. Group columns that are not present in every run are skipped
+with a warning. Explicitly requested columns missing from any run cause an error.
+Without selection flags, all shared statistics are plotted. --all also selects
+all shared statistics. --list-stats lists available columns without plotting.
+
+```sh
+python tools/compare_statistics.py A.csv B.csv --energy --turnover
+python tools/compare_statistics.py A.csv B.csv C.csv --stats tke --reference 2
+python tools/compare_statistics.py A.csv B.csv C.csv --stats tke --pairs all
+python tools/compare_statistics.py A.csv B.csv --stats tke --difference-mode percent
+python tools/compare_statistics.py A.csv B.csv --stats dt --plots overlay --formats png pdf
+python tools/compare_statistics.py A.csv B.csv --stats tke --xmin 0.01 --xmax 0.05
+```
+
+--reference is a 1-based input-file number, default 1. Default difference curves
+are each other run minus that reference. With --pairs all, every pair is plotted;
+the later-listed run minus the earlier-listed run determines its sign, and
+--reference is unused. --plots accepts both (default), overlay, or difference.
+--difference-mode accepts signed (run-reference, default), absolute
+(abs(run-reference)), relative ((run-reference)/reference), or percent (100 times
+that ratio). Relative/percent values at a zero denominator are undefined and
+masked, not shown as zero. --zero-threshold additionally masks denominators whose
+absolute value is at most the supplied threshold. Signed original-unit differences
+are generally better for comparing velocity means close to zero.
+
+Overlays connect original samples at their actual coordinates. Default difference
+curves use linear interpolation on the union of both runs' coordinates within
+their overlapping range. There is no extrapolation. --alignment exact instead
+uses only exactly equal coordinates, which is useful for matching simulation
+histories but can leave few shared samples when adaptive timesteps differ.
+--xmin/--xmax select the comparison interval. Undefined NaN values (e.g. the first
+energy-budget derivative) remain gaps; interpolation does not bridge them.
+Duplicate/unsorted x coordinates and infinite values are rejected.
+
+Spectrum files contain repeated times, so explicitly select a spectrum:
+
+```sh
+python tools/compare_statistics.py spectrumA.csv spectrumB.csv --x shell --spectrum-time 0.05 --spectra
+python tools/compare_statistics.py spectrumA.csv spectrumB.csv --x shell --spectrum-time last --stats energy_u energy_v energy_w
+python tools/compare_statistics.py budgetA.csv budgetB.csv --budget
+python tools/compare_statistics.py acfA.csv acfB.csv --x lag_time --autocorrelation
+```
+
+A numeric --spectrum-time selects each run's nearest available stored spectrum;
+it must fall within that file's stored time range. `last` selects each final stored
+spectrum, which may describe different physical times. Actual selected times are
+printed and included in legends and metadata; inspect them before interpreting
+a spectrum difference. Component spectra integrate to half the corresponding
+velocity variance, as described above. The plotting tool does not repair initial
+conditions or correct already recorded startup statistics.
+
+Run numerical/CLI regressions with:
+
+```sh
+python -m unittest discover -s tests -p test_compare_statistics.py -v
+```
+
+The regression covers unequal time grids, overlap clipping, exact alignment,
+known signed/absolute/percentage differences, zero denominators, NaN gaps, missing
+columns, reference/pair selection, snapshot selection, input-file protection,
+and actual three-run PNG/SVG/CSV exports.
+
+The six signed component extrema are appended to the scalar CSV (26 columns).
+They share the maximum-speed physical-field pass, exclude FFT padding, and are
+normalized by N^3. They use the existing `stats_every` cadence, with no extra FFT.
+For PDF bins spanning a run, take the minimum of each `min_*` column and maximum
+of each `max_*` column. These bounds describe sampled, phase-shifted grids only;
+use `stats_every = 1` when PDFs use every timestep, and allow a margin for values
+between grid points or obtained by probe interpolation. Use a new `statfile`
+when starting a run: older CSV headers cannot be appended to this new format.
+
+Interactive comparison: run `python tools/compare_statistics.py` without arguments.
+Enter one CSV/.dat path per prompt, then a blank line after at least two files.
+Next, enter column names (e.g. `tke mean_dissipation`), a group (`velocity`,
+`energy`, `length-scales`, `turnover`, `budget`), or `all`. After each selection
+has been plotted, the question repeats. Answer `no` to exit, or `list` to see
+available choices. Invalid paths or selections can be corrected at the prompt.
+Each successful selection is saved in a separate `statistics-comparison/plot-001`,
+`plot-002`, etc. folder so earlier results remain available. Use `--output-dir`
+to change the parent directory. Existing command-line usage is unchanged;
+`--interactive` also starts the plotting loop with files supplied on the command
+line. For spectra or autocorrelations, supply the existing `--x shell
+--spectrum-time last` or `--x lag_time` options when starting interactive mode.
+
+Run limits: `application.max_steps = 500;` sets the maximum number of additional
+RK3 steps in this invocation. `application.time = 0.1;` sets the absolute end
+simulation time, including time restored from `timeCounter.out`. The first limit
+reached stops the run. Both settings are required and nonnegative; zero steps or
+an end time already reached performs no integration. Missing, wrongly typed or
+negative limits abort rather than silently using defaults. The last timestep is
+shortened to reach the end time; its recorded `dt` is the value used by RK3.
+The simulation clock keeps the requested double-precision endpoint (the CUDA
+integrator's timestep remains float). Restart metadata is read on rank zero,
+validated, broadcast, and saved with 17 significant digits. A restarted run gets
+a fresh additional-step allowance. Changing these limits needs no rebuild.
+
+Run-limit validation: N=32 on a V100, Slurm job 55533911, passed 17 real-solver
+cases (step/time limits, 500 steps, shortened final timestep, restarts, zero or
+already-reached limits, integer end time, and rejected missing/invalid settings).
+FFT/statistics/probe integration also passed with one and two MPI ranks.
+
+`application.CFL` controls the active RK3 timestep calculation (and RK2's existing
+calculation). RK3 uses `min(CFL / ((N/3)*sum(component_abs_max)),
+CFL*Re/(N/3)^2, CFL/Cf)`, then shortens the last timestep if the end-time limit
+requires it. With forcing off, the forcing limit is infinite. CFL is required
+and must be a finite positive numeric value representable as a float; missing,
+wrongly typed, zero, negative, overflowing or underflowing values are rejected.
+There is no fallback to 0.5. Changing CFL in `run.conf` needs no rebuild after
+installing the updated executable. A stable CFL remains the user's choice.
+
+CFL validation: V100 job 55534118 passed 27 real-solver CFL/run-limit cases,
+including initial-dt scaling at CFL 0.25/0.5/1.0, agreement across one/two ranks,
+rejection of invalid CFL values, and preserved end-time clipping. Existing
+FFT/statistics/probe integration passed with one and two MPI ranks.
+
+Before allocating CUDA/FFT resources or reading initial fields, startup validates
+`application.NSS` and `application.RES` against compiled `NSS` and `RES`. Both
+must be present, correctly typed and positive (RES must also be finite). NSS must
+be an integer; RES accepts integer or floating-point notation. Numeric values
+are compared exactly, with RES compared in double precision before its runtime
+float conversion. A mismatch prints both configured and compiled values and
+aborts all MPI ranks with a nonzero status. Rebuild using matching `HIT_NSS` and
+`HIT_RES` (including explicit cache updates when needed), or use a matching
+configuration. No silent defaults or tolerance hide a mismatched executable.
+
+Startup consistency validation: V100 job 55534327 passed 40 combined regression
+cases. Mismatched NSS/RES abort before GPU setup, field reads, or output creation,
+including on two MPI ranks and for a RES difference hidden by float rounding.
+Matching settings and existing timestep/CFL behavior passed, along with FFT,
+statistics and probe integration on one and two MPI ranks.

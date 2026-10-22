@@ -105,7 +105,7 @@ typedef struct { float2* x;float2* y;float2* z;} vectorField;
 
 typedef struct case_config_t {
   float CFL;
-  float time;
+  double time; // Absolute simulation end time.
   float resolution;
   int forcing;
   int tauS;
@@ -130,6 +130,7 @@ typedef struct case_config_t {
   const char *budget_file;
   int snapshots_every;
   int snapshots_write_final;
+  int max_steps; // Maximum additional full steps in this invocation.
 } case_config_t;
 
 #include "probes.h"
@@ -205,9 +206,9 @@ float sumElements2(float2* buffer);
 //F
 
 void copyVectorField(vectorField u1,vectorField u2);
-void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL);
+void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL);
 
-float Fdt( vectorField u, vectorField r,float* Delta,float Cf, double *max_speed = NULL, probe_recorder *probes = NULL);
+float Fdt( vectorField u, vectorField r,float* Delta,float Cf, float cfl, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL);
 
 void mpiCheck(int error, const char* function );
 

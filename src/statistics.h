@@ -7,6 +7,7 @@ typedef struct {
     double variance[3];
     double dissipation;
     double max_speed;
+    double minimum[3], maximum[3]; // Signed physical velocity extrema.
     double integral_length;
     double turnover_time;
     double accumulated_turnovers;
@@ -35,11 +36,11 @@ void update_turnovers(flow_statistics *stats, double time, turnover_history *his
 FILE *open_energy_budget(case_config_t *config);
 void write_energy_budget(FILE *file, long long step, double time, double forcing_coefficient,
                          const flow_statistics *stats, budget_history *history);
-void collect_physical_statistics(vectorField physical, double *max_speed);
+void collect_physical_statistics(vectorField physical, double *max_speed, double *minimum = NULL, double *maximum = NULL);
 FILE *open_statistics(case_config_t *config);
 void write_statistics(FILE *file, double time, double dt, const flow_statistics *stats);
 void close_statistics(FILE *file);
 void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
-double statistics_max_speed_kernel(vectorField physical);
+double statistics_max_speed_kernel(vectorField physical, double *minimum = NULL, double *maximum = NULL);
 
 #endif

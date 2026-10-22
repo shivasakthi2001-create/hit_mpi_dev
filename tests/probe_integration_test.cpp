@@ -102,6 +102,7 @@ int main(int argc,char **argv) {
     require(fabs(diagnostics.accumulated_turnovers-.21875/expected_T)<1.e-12,"variable turnover trapezoid");
     std::string scalar_path=std::string(argv[1])+".statistics.csv";
     config.statfile=const_cast<char *>(scalar_path.c_str()); config.stats_every=5;
+    for(int c=0;c<3;++c) {diagnostics.minimum[c]=-c-1;diagnostics.maximum[c]=c+2;}
     FILE *scalar=open_statistics(&config); write_statistics(scalar,.25,.001,&diagnostics); close_statistics(scalar);
     config.stats_every=0;
     if(RANK==0) {
@@ -109,12 +110,14 @@ int main(int argc,char **argv) {
         require(file && fgets(line,sizeof(line),file),"scalar header missing");
         require(strstr(line,"integral_length,turnover_time,accumulated_turnovers")!=NULL,"new scalar columns missing");
         require(fgets(line,sizeof(line),file)!=NULL,"scalar row missing");
-        double values[20]; char *position=line;
-        for(int c=0;c<20;++c) {
+        double values[26]; char *position=line;
+        for(int c=0;c<26;++c) {
             char *end; values[c]=strtod(position,&end); require(end!=position,"scalar value missing");
-            require(c==19?*end=='\n':*end==',',"scalar column count"); position=end+1;
+            require(c==25?*end=='\n':*end==',',"scalar column count"); position=end+1;
         }
         require(fabs(values[17]-expected_L)<1.e-12 && fabs(values[18]-2*expected_T)<1.e-12 && fabs(values[19]-.21875/expected_T)<1.e-12,"saved scale/turnover values");
+        for(int c=0;c<3;++c) require(values[20+2*c]==-c-1 && values[21+2*c]==c+2,"saved signed extrema");
+        require(strstr(line,"min_u")==NULL,"numeric scalar row expected");
         fclose(file);
     }
     std::string budget_path=std::string(argv[1])+".budget.csv";
@@ -154,9 +157,9 @@ int main(int argc,char **argv) {
                 copyVectorField(scratch,u);
                 float shift[3]; memcpy(shift,shifts[sample],sizeof(shift));
                 float dt=.001f;
-                double measured_maximum=-1.0;
-                if(use_fdt) dt=Fdt(scratch,rhs,shift,0,enabled?&measured_maximum:NULL,enabled?recorder:NULL);
-                else F(scratch,rhs,shift,enabled?&measured_maximum:NULL,enabled?recorder:NULL);
+                double measured_maximum=-1.0, measured_min[3], measured_max[3];
+                if(use_fdt) dt=Fdt(scratch,rhs,shift,0,0.5f,enabled?&measured_maximum:NULL,enabled?recorder:NULL,enabled?measured_min:NULL,enabled?measured_max:NULL);
+                else F(scratch,rhs,shift,enabled?&measured_maximum:NULL,enabled?recorder:NULL,enabled?measured_min:NULL,enabled?measured_max:NULL);
                 cudaCheck(cudaDeviceSynchronize(),"finish RHS");
                 if(enabled) {
                     sampled_dt=dt;
@@ -169,15 +172,22 @@ int main(int argc,char **argv) {
                         cudaCheck(cudaMemcpy(original_rhs[c].data(),*rd[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"save RHS");
                     }
                     // Independent host reduction of the actual shifted physical grid.
-                    double local_maximum=0.0;
+                    double local_maximum=0.0, lo[3]={INFINITY,INFINITY,INFINITY}, hi[3]={-INFINITY,-INFINITY,-INFINITY};
                     for(size_t q=0;q<(size_t)NYSIZE*NX*N;++q) {
                         const size_t h=(q/N)*(2*NZ)+q%N;
                         double speed2=0.0;
                         for(int c=0;c<3;++c) {
                             const double value=((const float *)original_physical[c].data())[h]/n3;
-                            speed2+=value*value;
+                            speed2+=value*value; lo[c]=fmin(lo[c],value); hi[c]=fmax(hi[c],value);
                         }
                         local_maximum=fmax(local_maximum,sqrt(speed2));
+                    }
+                    double reference_min[3], reference_max[3];
+                    MPI_Allreduce(lo,reference_min,3,MPI_DOUBLE,MPI_MIN,MPI_COMM_WORLD);
+                    MPI_Allreduce(hi,reference_max,3,MPI_DOUBLE,MPI_MAX,MPI_COMM_WORLD);
+                    for(int c=0;c<3;++c) {
+                        require(fabs(measured_min[c]-reference_min[c])<2.e-6,"F/Fdt signed minimum");
+                        require(fabs(measured_max[c]-reference_max[c])<2.e-6,"F/Fdt signed maximum");
                     }
                     double reference_maximum=0.0;
                     MPI_Allreduce(&local_maximum,&reference_maximum,1,MPI_DOUBLE,MPI_MAX,MPI_COMM_WORLD);
@@ -196,6 +206,27 @@ int main(int argc,char **argv) {
         }
         close_probes(recorder); // Second session appends to the first.
     }
+    // Exercise the fused CFL/statistics kernel with strictly signed fields.
+    float *extrema_device;
+    cudaCheck(cudaMalloc((void **)&extrema_device,10*sizeof(float)),"allocate extrema fixture");
+    for(int sign=-1;sign<=1;sign+=2) {
+        float initial[10]={0,0,0,0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
+        for(int c=0;c<3;++c) {
+            std::vector<float> physical(2*count,NAN);
+            for(size_t q=0;q<(size_t)NYSIZE*NX*N;++q)
+                physical[(q/N)*(2*NZ)+q%N]=sign*(c+1+RANK)*n3;
+            cudaCheck(cudaMemcpy(sd[c],physical.data(),2*count*sizeof(float),cudaMemcpyHostToDevice),"copy signed CFL fixture");
+        }
+        cudaCheck(cudaMemcpy(extrema_device,initial,sizeof(initial),cudaMemcpyHostToDevice),"initialize signed extrema");
+        calc_Umax2(scratch,extrema_device,true);
+        cudaCheck(cudaStreamSynchronize(compute_stream),"signed extrema completion");
+        cudaCheck(cudaMemcpy(initial,extrema_device,sizeof(initial),cudaMemcpyDeviceToHost),"read signed extrema");
+        for(int c=0;c<3;++c) {
+            require(initial[4+c]==-sign*(c+1+RANK),"fused signed minimum excludes padding");
+            require(initial[7+c]==sign*(c+1+RANK),"fused signed maximum excludes padding");
+        }
+    }
+    cudaCheck(cudaFree(extrema_device),"free extrema fixture");
     for(int c=0;c<3;++c) {
         std::vector<float2> actual(count);
         cudaCheck(cudaMemcpy(actual.data(),*ud[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"check spectral state");

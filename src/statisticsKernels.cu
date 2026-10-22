@@ -230,10 +230,10 @@ static __global__ void spectralStatistics(vectorField u, double *partial,
 }
 
 static __global__ void maximumSpeed(vectorField u, double *partial, int nxsize) {
-    __shared__ double maximum[STATS_THREADS];
+    __shared__ double maximum[7][STATS_THREADS];
     const int tid = threadIdx.x;
     const double norm = 1.0 / ((double)N * N * N);
-    double value = 0.0;
+    double value[7] = {0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
     // Real CUFFT rows contain N values followed by padding; never sample padding.
     for (size_t q = (size_t)blockIdx.x * blockDim.x + tid;
          q < (size_t)nxsize * NY * N; q += (size_t)gridDim.x * blockDim.x) {
@@ -241,15 +241,17 @@ static __global__ void maximumSpeed(vectorField u, double *partial, int nxsize) 
         const double x = ((const float *)u.x)[h] * norm;
         const double y = ((const float *)u.y)[h] * norm;
         const double z = ((const float *)u.z)[h] * norm;
-        value = fmax(value, x*x + y*y + z*z);
+        value[0] = fmax(value[0], x*x + y*y + z*z);
+        const double v[3]={x,y,z};
+        for(int c=0;c<3;++c) {value[1+c]=fmax(value[1+c],-v[c]);value[4+c]=fmax(value[4+c],v[c]);}
     }
-    maximum[tid] = value;
+    for(int c=0;c<7;++c) maximum[c][tid] = value[c];
     __syncthreads();
     for (int stride = STATS_THREADS/2; stride; stride /= 2) {
-        if (tid < stride) maximum[tid] = fmax(maximum[tid], maximum[tid+stride]);
+        if (tid < stride) for(int c=0;c<7;++c) maximum[c][tid] = fmax(maximum[c][tid], maximum[c][tid+stride]);
         __syncthreads();
     }
-    if (tid == 0) partial[blockIdx.x] = maximum[0];
+    if (tid == 0) for(int c=0;c<7;++c) partial[7*blockIdx.x+c] = maximum[c][0];
 }
 
 void statistics_spectral_kernel(vectorField u, double *local, bool budget, int kf) {
@@ -267,18 +269,23 @@ void statistics_spectral_kernel(vectorField u, double *local, bool budget, int k
     }
 }
 
-double statistics_max_speed_kernel(vectorField physical) {
+double statistics_max_speed_kernel(vectorField physical, double *minimum, double *maximum) {
     double *device;
-    double host[STATS_BLOCKS];
+    double host[7*STATS_BLOCKS];
     cudaCheck(cudaMalloc((void **)&device, sizeof(host)), "maximum speed allocation");
     maximumSpeed<<<STATS_BLOCKS, STATS_THREADS, 0, compute_stream>>>(physical, device, NXSIZE);
     cudaCheck(cudaGetLastError(), "maximum speed launch");
     cudaCheck(cudaStreamSynchronize(compute_stream), "maximum speed completion");
     cudaCheck(cudaMemcpy(host, device, sizeof(host), cudaMemcpyDeviceToHost), "maximum speed copy");
     cudaCheck(cudaFree(device), "maximum speed free");
-    double maximum = 0.0;
-    for (int block = 0; block < STATS_BLOCKS; ++block) maximum = fmax(maximum, host[block]);
-    return sqrt(maximum);
+    double result[7]={0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
+    for (int block=0;block<STATS_BLOCKS;++block)
+        for(int c=0;c<7;++c) result[c]=fmax(result[c],host[7*block+c]);
+    for(int c=0;c<3;++c) {
+        if(minimum) minimum[c]=-result[1+c];
+        if(maximum) maximum[c]=result[4+c];
+    }
+    return sqrt(result[0]);
 }
 
 // Shared shell histograms avoid global atomics for every Fourier mode.
