@@ -1,1 +1,6 @@
 initial-conditions/**/*.h5 filter=lfs diff=lfs merge=lfs -text
+gound_truth/** -text
+gound_truth/**/output/ISO512U.00.001.h5 filter=lfs diff=lfs merge=lfs -text
+gound_truth/**/output/ISO512V.00.001.h5 filter=lfs diff=lfs merge=lfs -text
+gound_truth/**/output/ISO512W.00.001.h5 filter=lfs diff=lfs merge=lfs -text
+gound_truth/**/output/energy_spectrum.csv filter=lfs diff=lfs merge=lfs -text
