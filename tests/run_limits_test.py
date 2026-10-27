@@ -39,9 +39,9 @@ def main():
         for section in ("energy_spectrum", "energy_budget"):
             config = re.sub(r"(" + section + r":\s*\{\s*enabled = )true", r"\1false", config)
         config = config.replace("every = 100;", "every = 0;").replace("write_final = true;", "write_final = false;")
-        for component in "UVW":
-            config = config.replace("initial-conditions/ISO512" + component + ".00.000.h5", str(inputs / (component + ".h5")))
-            config = config.replace("raw/fields/final/ISO512" + component + ".00.001.h5", "-")
+        legacy_inputs = 'file = "";\n    U = "' + str(inputs / "U.h5") + '";\n    V = "' + str(inputs / "V.h5") + '";\n    W = "' + str(inputs / "W.h5") + '";'
+        config = config.replace('file = "initial-conditions/ISO512.00.000.h5";', legacy_inputs)
+        config = config.replace('file = "raw/fields/final/velocity.h5";', 'file = "-";')
         (folder / "run.conf").write_text(config)
         result = folder / "results/hit512"
         assert start is None, "restart behavior is covered by checkpoint_restart_test.py"

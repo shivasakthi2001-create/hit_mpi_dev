@@ -33,7 +33,7 @@ def main():
     root = args.output_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
 
-    def run(name, steps, restart=""):
+    def run(name, steps, restart="", initial="-", legacy_inputs=None):
         folder = root / name
         folder.mkdir()
         result = folder / "result"
@@ -50,8 +50,13 @@ def main():
         config = re.sub(r'(probes:\s*\{\s*enabled = )true', r'\1false', config)
         restart_value = Path(restart).as_posix() if restart else ""
         config = config.replace('from = "";', 'from = "' + restart_value + '";')
-        for component in "UVW":
-            config = config.replace(f"initial-conditions/ISO512{component}.00.000.h5", "-")
+        if legacy_inputs:
+            legacy = ('file = "";\n    U = "' + legacy_inputs[0].as_posix() +
+                      '";\n    V = "' + legacy_inputs[1].as_posix() +
+                      '";\n    W = "' + legacy_inputs[2].as_posix() + '";')
+            config = config.replace('file = "initial-conditions/ISO512.00.000.h5";', legacy)
+        else:
+            config = config.replace("initial-conditions/ISO512.00.000.h5", Path(initial).as_posix())
         (folder / "run.conf").write_text(config)
         process = subprocess.run(
             ["mpirun", "--bind-to", "none", "--oversubscribe", "-np", str(args.ranks), str(exe)],
@@ -65,20 +70,41 @@ def main():
     seed = run("seed", 0)
     seed_checkpoint = seed / "raw/checkpoints/checkpoint.00000000.h5"
     assert seed_checkpoint.is_file(), seed_checkpoint
+
+    # The same initial state must follow the same path through combined-file and
+    # legacy three-file startup. Build legacy fixtures directly from velocity.h5.
+    seed_velocity = seed / "raw/fields/final/velocity.h5"
+    legacy_dir = root / "legacy-input"
+    legacy_dir.mkdir()
+    legacy = []
+    h5copy = shutil.which("h5copy")
+    if not h5copy:
+        raise RuntimeError("h5copy is required to create legacy input fixtures")
+    for name in "uvw":
+        path = legacy_dir / f"{name}.h5"
+        subprocess.run([h5copy, "-i", str(seed_velocity), "-o", str(path),
+                        "-s", f"/{name}", "-d", "/u"], check=True)
+        legacy.append(path)
+    combined_initial = run("combined-initial", 2, initial=seed_velocity)
+    legacy_initial = run("legacy-initial", 2, legacy_inputs=legacy)
+    same_hdf5_contents(combined_initial / "raw/fields/final/velocity.h5",
+                       legacy_initial / "raw/fields/final/velocity.h5")
+
     continuous = run("continuous", 4, seed_checkpoint)
     first = run("split-1", 2, seed_checkpoint)
     checkpoint = first / "raw/checkpoints/checkpoint.00000002.h5"
     assert checkpoint.is_file(), checkpoint
     resumed = run("split-2", 2, checkpoint)
 
-    comparisons = [Path("raw/checkpoints/checkpoint.00000004.h5")]
-    comparisons += [Path(f"raw/fields/final/ISO512{component}.00.001.h5") for component in "UVW"]
+    comparisons = [Path("raw/checkpoints/checkpoint.00000004.h5"),
+                   Path("raw/fields/final/velocity.h5")]
     for relative in comparisons:
         left, right = continuous / relative, resumed / relative
         assert left.is_file() and right.is_file(), relative
         same_hdf5_contents(left, right)
     assert not list((resumed / "raw/checkpoints").glob("*.tmp"))
-    print("Checkpoint restart matches uninterrupted four-step run:", len(comparisons), "files")
+    print("Combined/legacy input and checkpoint restart equivalence passed:",
+          len(comparisons) + 1, "files")
 
 
 if __name__ == "__main__":

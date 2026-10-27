@@ -118,6 +118,7 @@ typedef struct case_config_t {
   char *writeU;
   char *writeV;
   char *writeW;
+  const char *write_file;
   int probes_enabled;
   const char *probe_file;
   int probe_order;
@@ -133,6 +134,7 @@ typedef struct case_config_t {
   int max_steps; // Maximum additional full steps in this invocation.
   const char *checkpoint_directory;
   const char *restart_file;
+  const char *read_file;
 } case_config_t;
 
 #include "probes.h"

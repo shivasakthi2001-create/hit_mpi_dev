@@ -247,16 +247,30 @@ void starSimulation(void){
     }
 	const char *output_root_value = "";
 	config_lookup_string(&config, "application.output.root", &output_root_value);
+	const char *read_file_value = "";
+	config_lookup_string(&config,"application.read.file",&read_file_value);
+	const char *read_u_value = "-";
+	const char *read_v_value = "-";
+	const char *read_w_value = "-";
+	config_lookup_string(&config,"application.read.U",&read_u_value);
+	config_lookup_string(&config,"application.read.V",&read_v_value);
+	config_lookup_string(&config,"application.read.W",&read_w_value);
 	const char *statfile_value = config_setting_get_string(config_lookup(&config,"application.statfile"));
 	const char *legacy_path_value = config_setting_get_string(config_lookup(&config,"application.path"));
-	const char *write_u_value = config_setting_get_string(config_lookup(&config,"application.write.U"));
-	const char *write_v_value = config_setting_get_string(config_lookup(&config,"application.write.V"));
-	const char *write_w_value = config_setting_get_string(config_lookup(&config,"application.write.W"));
+	const char *write_file_value = "";
+	const char *write_u_value = "-";
+	const char *write_v_value = "-";
+	const char *write_w_value = "-";
+	config_lookup_string(&config,"application.write.file",&write_file_value);
+	config_lookup_string(&config,"application.write.U",&write_u_value);
+	config_lookup_string(&config,"application.write.V",&write_v_value);
+	config_lookup_string(&config,"application.write.W",&write_w_value);
 	const std::string statfile_path = resolve_output_path(output_root_value, statfile_value);
 	const std::string legacy_output_path = resolve_output_path(output_root_value, legacy_path_value);
 	const std::string write_u_path = resolve_output_path(output_root_value, write_u_value);
 	const std::string write_v_path = resolve_output_path(output_root_value, write_v_value);
 	const std::string write_w_path = resolve_output_path(output_root_value, write_w_value);
+	const std::string write_file_path = resolve_output_path(output_root_value, write_file_value);
 
 	case_config_t case_config = {
 	  cfl,
@@ -265,9 +279,9 @@ void starSimulation(void){
 	  (int) config_setting_get_bool(config_lookup(&config,"application.forcing")),
 	  (int) config_setting_get_bool(config_lookup(&config,"application.tauS")),
 	  (int) config_setting_get_int(config_lookup(&config,"application.stats_every")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.read.U")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.read.V")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.read.W")),
+	  (char *) read_u_value,
+	  (char *) read_v_value,
+	  (char *) read_w_value,
 	  const_cast<char *>(statfile_path.c_str()),
 	  const_cast<char *>(legacy_output_path.c_str()),
 	  const_cast<char *>(write_u_path.c_str()),
@@ -276,6 +290,8 @@ void starSimulation(void){
 	};
 
     case_config.max_steps=max_steps;
+    case_config.write_file=write_file_path.c_str();
+    case_config.read_file=read_file_value;
 
     // Spectrum collection is independent of scalar statistics and probes.
     case_config.spectrum_enabled = 0;
@@ -356,8 +372,16 @@ void starSimulation(void){
 		if (restarting) {
 		  read_checkpoint(u,&time,&counter,restart_from_value);
 		} else {
-		  // MPI copy of the configured initial condition to nodes.
-	        if (strcmp(case_config.readU, "-") == 0){
+		  // MPI copy of the configured initial condition to nodes. A combined
+		  // file takes precedence; absent read.file retains legacy U/V/W input.
+	        if (case_config.read_file && case_config.read_file[0] && strcmp(case_config.read_file, "-") != 0) {
+            if (RANK == 0) printf("Reading combined initial field: %s\n",case_config.read_file);
+            mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"read initial u");
+            mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.y,"v",NX,NY,2*NZ,RANK,SIZE),"read initial v");
+            mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.z,"w",NX,NY,2*NZ,RANK,SIZE),"read initial w");
+          }
+          else if ((case_config.read_file && strcmp(case_config.read_file, "-") == 0) ||
+                   strcmp(case_config.readU, "-") == 0){
             // If the file name is -, then a dummy field is created
             if (RANK == 0){ printf("Creating dummy file.\n");}
             mpiCheck(create_parallel_float((float*)u_host.x,NX,NY,2*NZ,RANK,SIZE),"read");
@@ -404,8 +428,19 @@ void starSimulation(void){
 	cudaCheck(cudaMemcpy(u_host.z,u.z,size,cudaMemcpyDeviceToHost),"MemInfo1_B");
 		
 
-	//MPI COPY to nodes
-        if (strcmp(case_config.writeU, "-") == 0){
+	// Write the final state. New configurations use one combined HDF5 file;
+	// legacy configurations without application.write.file retain U/V/W files.
+        if (case_config.write_file && case_config.write_file[0] && strcmp(case_config.write_file, "-") != 0) {
+          if (RANK == 0) {
+            printf("Writing combined final field: %s\n",case_config.write_file);
+            ensure_output_parent(case_config.write_file);
+          }
+          mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create combined final output directory");
+          const double nu=1.0/REYNOLDS;
+          mpiCheck(wrte_parallel_float_all((char *)case_config.write_file,u_host,time,nu,(unsigned int)counter,
+                                           NX,NY,2*NZ,RANK,SIZE),"write combined final field");
+        }
+        else if (strcmp(case_config.writeU, "-") == 0){
            if (RANK == 0){ printf("Skipping output .\n");}
          }
         else{

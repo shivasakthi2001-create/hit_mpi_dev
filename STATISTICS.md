@@ -263,8 +263,8 @@ With scalar statistics, total plus component spectra, and energy budgets every
 These are diagnostic outputs only. A complete N=512 checkpoint contains all
 three velocity components and is approximately 1.617 GB. With the supplied
 100-step cadence, a 500-step run writes five checkpoints (the periodic step-500
-write is also the final checkpoint). The three separately configured final
-velocity files are about 539 MB each. Checkpoints plus final fields therefore
+write is also the final checkpoint). The combined final `velocity.h5` is about
+1.617 GB. Checkpoints plus the final field therefore
 use approximately 9.70 GB, excluding logs, build files, plots and pre-existing
 initial conditions. Disabling diagnostic flags does not disable checkpoints.
 Exact sizes may vary slightly with HDF5 metadata.
@@ -286,7 +286,11 @@ runtime (default 30 steps when absent). Values <= 0 disable periodic writes.
 `application.checkpoints.directory` selects their directory and defaults to `.`.
 The old `application.snapshots` keys remain compatibility aliases. Relative paths are placed below
 `application.output.root` when that optional root is configured.
-The three final velocity files configured under application.write remain separate.
+`application.write.file` stores the final `u`, `v`, and `w` volumes together
+with time, viscosity, and step metadata. Older configurations that omit `file`
+and specify `write.U/V/W` continue to produce three separate files.
+Likewise, `application.read.file` loads `u`, `v`, and `w` from one combined
+initial-condition file; legacy `read.U/V/W` inputs remain supported.
 These settings control RK3; RK2 does not use this checkpoint writer.
 
 Filenames encode the actual simulation step, for example
@@ -305,7 +309,7 @@ absolute end time. An empty `restart.from` starts from `read.U/V/W`.
 Checkpoint cadence was validated with N=32 500-step RK3 smoke runs for omitted
 settings, interval 125, final-only, periodic-only (120), and fully disabled.
 Checks include filename steps, exact write counts (no duplicate final write),
-and preservation of the three separately configured final velocity outputs.
+and preservation of the configured final velocity output.
 Logs are in `runs/snapshot-config-validation/`.
 
 ## Known limitations found during validation

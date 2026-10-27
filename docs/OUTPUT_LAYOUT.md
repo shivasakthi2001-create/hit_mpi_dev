@@ -20,9 +20,7 @@ results/
     │   │   └── probes.h5
     │   └── fields/
     │       └── final/
-    │           ├── ISO512U.00.001.h5
-    │           ├── ISO512V.00.001.h5
-    │           └── ISO512W.00.001.h5
+    │           └── velocity.h5       # datasets: u, v, w, time, nu, n_file
     ├── statistics/
     │   ├── flow.csv
     │   ├── energy_spectrum.csv
@@ -57,6 +55,16 @@ restart:
   from = "";
   counter_file = "restart/timeCounter.out";
 };
+
+write:
+{
+  file = "raw/fields/final/velocity.h5";
+};
+
+read:
+{
+  file = "initial-conditions/ISO512.00.000.h5";
+};
 ```
 
 The spectrum, budget, probe, and final-field paths use the same relative-path
@@ -67,13 +75,17 @@ rule. Missing parent directories are created automatically.
 - If `application.output.root` is absent or empty, existing paths behave as
   before.
 - Absolute output paths are never prefixed.
-- The special final-field path `-` remains unchanged.
+- The special final-field path `-` disables final-field writing.
+- Older configurations with `write.U`, `write.V`, and `write.W` remain supported
+  when `write.file` is absent.
 - The old `snapshots` group is accepted as a compatibility alias, but new
   configurations should use `checkpoints`.
 - `checkpoints.directory` defaults to `.` when neither group is present.
 - `restart.counter_file` defaults to `timeCounter.out` for older configurations.
 - Initial-condition paths remain relative to the process working directory and
   are never placed below the output root.
+- `read.file` contains `u`, `v`, and `w` in one HDF5 file. Older configurations
+  with `read.U`, `read.V`, and `read.W` remain supported when `read.file` is absent.
 - Checkpoint/resume changes only startup and field I/O. It does not alter
   forcing, timestep selection, Runge--Kutta stages, FFTs, or statistics formulas.
 
