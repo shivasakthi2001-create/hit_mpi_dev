@@ -62,10 +62,10 @@ typedef struct case_config_t {
   int budget_enabled;
   int budget_every;
   const char *budget_file;
-  int snapshots_every;
-  int snapshots_write_final;
+  int checkpoints_every;
+  int checkpoints_write_final;
   int max_steps; // Maximum additional full steps in this invocation.
-  const char *snapshot_directory;
+  const char *checkpoint_directory;
   const char *restart_file;
 } case_config_t;
 
@@ -117,7 +117,7 @@ void RK2setup(void);
 int RK2step(vectorField u,float* time, case_config_t *config);
 
 void RK3setup(void);
-int  RK3step(vectorField u,float* time, case_config_t *config);
+int  RK3step(vectorField u,double* time,int starting_counter,case_config_t *config);
 
 //Random
 

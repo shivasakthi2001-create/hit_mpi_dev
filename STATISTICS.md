@@ -260,14 +260,14 @@ With scalar statistics, total plus component spectra, and energy budgets every
 | Probe HDF5, 500 frames | 1.691 MB (measured prior run) |
 | Combined diagnostics | 7.441 MB (7.10 MiB) |
 
-These are diagnostic outputs only. Existing RK3 snapshot writing every 30 steps
-leaves 16 snapshot files for this run (the final write replaces snapshot index
-16), measured at 1,078,992,916 bytes each in the previous N=512 run. Three final
-velocity files are 538,970,112 bytes each. Those field outputs add
-18,880,796,992 bytes, about 18.88 GB (17.58 GiB). Combined with diagnostics the
-run produces about 18.89 GB, excluding logs, build files, plots and pre-existing
-initial conditions. Disabling diagnostic flags does not disable these field
-snapshots. Exact sizes may vary slightly with CSV signs and HDF5 metadata.
+These are diagnostic outputs only. A complete N=512 checkpoint contains all
+three velocity components and is approximately 1.617 GB. With the supplied
+100-step cadence, a 500-step run writes five checkpoints (the periodic step-500
+write is also the final checkpoint). The three separately configured final
+velocity files are about 539 MB each. Checkpoints plus final fields therefore
+use approximately 9.70 GB, excluding logs, build files, plots and pre-existing
+initial conditions. Disabling diagnostic flags does not disable checkpoints.
+Exact sizes may vary slightly with HDF5 metadata.
 
 Extended diagnostic validation passed on the cluster: analytic CUDA/MPI and
 CSV/FFT integration tests at N=32 with 1, 2 and 4 ranks, plus N=32 RK3 500-step
@@ -277,33 +277,32 @@ and measured forcing input close to the configured 1.0. No N=512 production
 simulation was launched. Logs and storage calculations are saved in
 `runs/extended-statistics-validation/`.
 
-## Configurable RK3 snapshots
+## Configurable RK3 checkpoints
 
-`application.snapshots.every` controls the periodic snapshot interval at runtime
-(default 30 steps when absent). Values <= 0 disable periodic snapshots.
-`application.snapshots.write_final` independently controls a final snapshot
-(default true). Set every=0 and write_final=false to disable all these snapshots.
-`application.snapshots.directory` selects their directory and defaults to `.`
-for legacy configurations. Relative paths are placed below
+`application.checkpoints.every` controls the periodic checkpoint interval at
+runtime (default 30 steps when absent). Values <= 0 disable periodic writes.
+`application.checkpoints.write_final` independently controls a final checkpoint
+(default true). Set every=0 and write_final=false to disable all checkpoints.
+`application.checkpoints.directory` selects their directory and defaults to `.`.
+The old `application.snapshots` keys remain compatibility aliases. Relative paths are placed below
 `application.output.root` when that optional root is configured.
 The three final velocity files configured under application.write remain separate.
-These settings control RK3; RK2 does not use this snapshot writer.
+These settings control RK3; RK2 does not use this checkpoint writer.
 
-Filenames now encode the actual simulation step: hit.1024.00030.h5,
-hit.1024.00060.h5, etc. The prefix is retained for compatibility, even at other
-resolutions. The stored n_file value likewise contains the actual step.
-A final snapshot is skipped if that step was already saved periodically, and
-otherwise gets its own filename. A 500-step run with every=30 and write_final=true
-therefore saves 17 snapshots (30,...,480,500), preserving the step-480 state.
-With every=100 it saves five snapshots (100,...,500). Interval changes require
-no recompile after this implementation has been built. Use a fresh run directory
-to avoid overwriting snapshots from previous invocations at the same step.
+Filenames encode the actual simulation step, for example
+`checkpoint.00000100.h5`. Each file contains complete `u`, `v`, and `w` spectral
+volumes and the `time`, `nu`, and `n_file` metadata required to resume. A final
+checkpoint is skipped if that step was already saved periodically. With every=100,
+a 500-step run saves five checkpoints (100,...,500). Interval changes require no
+recompile. Existing checkpoint names are never overwritten, and incomplete writes
+retain a `.tmp` suffix.
 
-The storage totals above describe the previous runs with the old final overwrite.
-With the new default interval of 30 and final writing enabled, N=512 field outputs
-increase by one snapshot (about 1.079 GB), to about 19.96 GB for 500 steps.
+Set `application.restart.from` to a completed checkpoint path to continue its
+field, absolute time, and step. `application.max_steps` remains the number of
+additional steps in the new invocation, while `application.time` remains an
+absolute end time. An empty `restart.from` starts from `read.U/V/W`.
 
-Snapshot configuration validated with N=32 500-step RK3 smoke runs for omitted
+Checkpoint cadence was validated with N=32 500-step RK3 smoke runs for omitted
 settings, interval 125, final-only, periodic-only (120), and fully disabled.
 Checks include filename steps, exact write counts (no duplicate final write),
 and preservation of the three separately configured final velocity outputs.
@@ -322,13 +321,12 @@ TKE is 2.243204, a 4.8% overstatement. Enforce symmetry immediately after loadin
 and before the first forcing/statistics sample before relying on startup budgets.
 This repair is not part of the present statistics changes.
 
-The existing combined hit.1024.*.h5 writer saves full v and w volumes but only one
-u plane. Its hardcoded 1024 prefix does not describe the grid resolution. These
-snapshots are not complete three-component restart fields. The separately
-configured final U/V/W HDF5 outputs contain complete components.
+Older `hit.1024.*.h5` files created before the checkpoint implementation contain
+only one `u` plane and cannot be used in `restart.from`. Only the new
+`checkpoint.<step>.h5` files are complete restart state.
 
 RK3 uses application.max_steps and application.time to determine its
-step count. Snapshot cadence and diagnostic sampling intervals are configurable
+step count. Checkpoint cadence and diagnostic sampling intervals are configurable
 independently of these limits.
 
 Audit coverage includes analytic statistics, probes and full FFT/F/Fdt integration

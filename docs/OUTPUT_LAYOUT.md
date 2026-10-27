@@ -1,7 +1,7 @@
 # Proposed result file structure
 
 The solver previously mixed diagnostic CSV files, probe data, restart metadata,
-periodic snapshots, and final fields between `output/` and the working directory.
+restart checkpoints, and final fields between `output/` and the working directory.
 That makes a run difficult to archive, compare, or remove safely.
 
 This branch introduces one optional `application.output.root`. Every configured
@@ -13,11 +13,12 @@ results/
 └── hit512/                         # one self-contained simulation case
     ├── cfg/                        # reserved for copied run/job configuration
     ├── raw/
+    │   ├── checkpoints/
+    │   │   ├── checkpoint.00000100.h5
+    │   │   └── checkpoint.00000200.h5
     │   ├── probes/
     │   │   └── probes.h5
     │   └── fields/
-    │       ├── snapshots/
-    │       │   └── hit.1024.<step>.h5
     │       └── final/
     │           ├── ISO512U.00.001.h5
     │           ├── ISO512V.00.001.h5
@@ -44,14 +45,18 @@ The supplied `run.conf` demonstrates the new layout:
 output: { root = "results/hit512"; };
 statfile = "statistics/flow.csv";
 
-snapshots:
+checkpoints:
 {
-  every = 30;
+  every = 100;
   write_final = true;
-  directory = "raw/fields/snapshots";
+  directory = "raw/checkpoints";
 };
 
-restart: { counter_file = "restart/timeCounter.out"; };
+restart:
+{
+  from = "";
+  counter_file = "restart/timeCounter.out";
+};
 ```
 
 The spectrum, budget, probe, and final-field paths use the same relative-path
@@ -63,19 +68,78 @@ rule. Missing parent directories are created automatically.
   before.
 - Absolute output paths are never prefixed.
 - The special final-field path `-` remains unchanged.
-- `snapshots.directory` defaults to `.` for older configurations.
+- The old `snapshots` group is accepted as a compatibility alias, but new
+  configurations should use `checkpoints`.
+- `checkpoints.directory` defaults to `.` when neither group is present.
 - `restart.counter_file` defaults to `timeCounter.out` for older configurations.
 - Initial-condition paths remain relative to the process working directory and
   are never placed below the output root.
-- This change only controls file paths and directory creation. It does not alter
+- Checkpoint/resume changes only startup and field I/O. It does not alter
   forcing, timestep selection, Runge--Kutta stages, FFTs, or statistics formulas.
+
+## Pause and resume
+
+Each completed checkpoint is one HDF5 file containing the complete Fourier-space
+`u`, `v`, and `w` fields plus the exact simulation time, step, and viscosity.
+Files are first written with a `.tmp` suffix and renamed only after HDF5 closes,
+so an interrupted write is never presented as a resumable checkpoint.
+
+To pause a run, wait until the completed `.h5` checkpoint appears and then cancel
+the job, or let its current scheduler allocation end. The most recent `.h5` file
+is the recovery point; work after that checkpoint is intentionally repeated.
+
+For the continuation, copy `run.conf` into a new job directory, keep the same
+compiled `NSS` and `RES`, and set:
+
+```text
+application:
+{
+  output: { root = "results/hit512"; }; # inside the new segment-002 job directory
+  max_steps = 500;  # additional steps in this job
+  time = 0.2;       # absolute simulation end time
+  restart:
+  {
+    from = "/absolute/path/to/checkpoint.00000500.h5";
+    counter_file = "restart/timeCounter.out";
+  };
+};
+```
+
+`restart.from` is resolved relative to the job's working directory unless it is
+absolute. When it is empty, the solver starts from the configured `read.U/V/W`.
+Use a fresh job/output directory for every continuation segment: scalar CSV and
+probes can append, but spectrum and budget files deliberately reject an existing
+path, and their accumulated diagnostic histories are not solver checkpoint state.
+`counter_file` is a small end-of-job status record; it is not sufficient restart
+state and is never used instead of `restart.from`.
+
+### Lichtenberg, two GPUs
+
+Build once, create a directory for the first job, and submit from the repository:
+
+```sh
+mkdir -p /work/scratch/$USER/hit512/segment-001
+cp run.conf /work/scratch/$USER/hit512/segment-001/run.conf
+sbatch \
+  --chdir=/work/scratch/$USER/hit512/segment-001 \
+  --export=ALL,HIT_EXECUTABLE=$PWD/build/hitMPI \
+  scripts/lichtenberg-2gpu.slurm
+```
+
+To pause it, run `scancel JOB_ID`. Do not use a remaining `.tmp` file; select the
+newest `checkpoint.*.h5`. For the next job, create `segment-002`, copy and edit
+its `run.conf`, give it a new `output.root`, and set `restart.from` to the absolute
+checkpoint path from segment 001. Submit it with the same command after changing
+`--chdir` to segment 002. The Slurm template requests two V100 GPUs; its account,
+partition, time, and memory directives can be overridden with normal `sbatch`
+options.
 
 ## Suggested next iterations
 
 1. Add a launcher that creates a unique case name and archives the exact config,
    Slurm script, executable hash, and Git revision below `cfg/` and `logs/`.
-2. Replace the incomplete legacy combined snapshot format before treating
-   `raw/fields/snapshots/` as restartable state.
+2. Add a small launcher that creates continuation segment directories and fills
+   in `restart.from` from the newest complete checkpoint.
 3. Let comparison tools default their figures and manifests to the case's
    `plots/` directory.
 4. Add a small machine-readable run manifest containing schema version, grid,

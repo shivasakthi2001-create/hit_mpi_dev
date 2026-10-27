@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small real-solver regression for config limits, timestep clipping and restarts.
+"""Small real-solver regression for config limits and timestep clipping.
 Run on a GPU allocation with the matching N=32 executable and U/V/W fixtures:
 python3 tests/run_limits_test.py --exe build/hitMPI --inputs /path/to/fixtures
 """
@@ -38,16 +38,13 @@ def main():
             assert count == 1
         for section in ("energy_spectrum", "energy_budget"):
             config = re.sub(r"(" + section + r":\s*\{\s*enabled = )true", r"\1false", config)
-        config = config.replace("every = 30;", "every = 0;").replace("write_final = true;", "write_final = false;")
+        config = config.replace("every = 100;", "every = 0;").replace("write_final = true;", "write_final = false;")
         for component in "UVW":
             config = config.replace("initial-conditions/ISO512" + component + ".00.000.h5", str(inputs / (component + ".h5")))
             config = config.replace("raw/fields/final/ISO512" + component + ".00.001.h5", "-")
         (folder / "run.conf").write_text(config)
         result = folder / "results/hit512"
-        if start is not None:
-            restart = result / "restart/timeCounter.out"
-            restart.parent.mkdir(parents=True, exist_ok=True)
-            restart.write_text(str(start[0]) + "\n" + format(start[1], ".17g") + "\n")
+        assert start is None, "restart behavior is covered by checkpoint_restart_test.py"
         process = subprocess.run(["mpirun", "--bind-to", "none", "--oversubscribe", "-np", str(ranks or args.ranks), str(exe)],
                                  cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
         (folder / "solver.log").write_text(process.stdout)
@@ -112,10 +109,6 @@ def main():
     execute("time-first", end="0.00001", steps="10", expected_steps=1, expected_time=0.00001)
     execute("zero-steps", steps="0", expected_steps=0, expected_time=0.0)
     execute("zero-time", end="0.0", expected_steps=0, expected_time=0.0)
-    execute("restart-steps", start=(27, 0.125), expected_steps=2)
-    execute("restart-time", end="0.12501", steps="10", start=(27, 0.125), expected_steps=1, expected_time=0.12501, ranks=2)
-    execute("already-finished", end="0.125", start=(27, 0.125), expected_steps=0, expected_time=0.125)
-    execute("past-end-time", end="0.125", start=(27, 0.2), expected_steps=0, expected_time=0.2)
     execute("integer-time", end="1", steps="0", expected_steps=0, expected_time=0.0)
     for name, end, steps in [("missing-steps", "1.0", None), ("missing-time", None, "2"),
                              ("negative-time", "-1.0", "2"), ("negative-steps", "1.0", "-1"),

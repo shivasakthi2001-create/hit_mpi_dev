@@ -1,6 +1,9 @@
 
 #include "turH.h"
+#include <errno.h>
+#include <limits.h>
 #include <string.h>
+#include <sys/stat.h>
 
 
 //RK2 CODE
@@ -94,30 +97,6 @@ static void calcCascadeFluxes(vectorField u,vectorField a,vectorField b,
   
 }
 
-static void readTime(int* counter,double* time,const char *filename){
-
-  FILE* fp;
-  if(RANK==0) {
-  fp=fopen(filename,"r");
-  if (fp == NULL) {
-    	printf("No time file");
-  *counter=0;
-  *time=0.0;
-  }else{
-  if(fscanf(fp,"%d",counter)!=1 || fscanf(fp,"%lf",time)!=1 ||
-     *counter<0 || !isfinite(*time) || *time<0) {
-    fprintf(stderr,"Invalid restart counter '%s': expected nonnegative step and finite time\n",filename);
-    MPI_Abort(MPI_COMM_WORLD,1); abort();
-  }
-  fclose(fp);
-  }
-  }
-  mpiCheck(MPI_Bcast(counter,1,MPI_INT,0,MPI_COMM_WORLD),"restart counter");
-  mpiCheck(MPI_Bcast(time,1,MPI_DOUBLE,0,MPI_COMM_WORLD),"restart time");
-       	
-  
-}
-
 static void writeTime(int counter,double time,const char *filename){
 
   ensure_output_parent(filename);
@@ -133,7 +112,7 @@ static void writeTime(int counter,double time,const char *filename){
 
 }
 
-void readU(vectorField u,double* time_elapsed,int* counter,const char* folder,case_config_t *config){
+void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char* filename){
   
     vectorField u_host;
 
@@ -144,34 +123,36 @@ void readU(vectorField u,double* time_elapsed,int* counter,const char* folder,ca
     u_host.y=(float2*)malloc(size);
     u_host.z=(float2*)malloc(size);
   
-   char filename[256];
-   char filenumber[256];
-   strcpy(filename,folder);
-   sprintf(filenumber,"hit.1024.%05d.h5",*counter);
-   strcat(filename,filenumber);
-  
    if(RANK==0){
-    printf("\nReading from: %s", filename);
+    printf("\nReading checkpoint: %s", filename);
    }
     
-    mpiCheck(read_parallel_float_plane(filename,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"write");
-    mpiCheck(read_parallel_float_dataset(filename,(float*)u_host.y,"v",NX,NY,2*NZ,RANK,SIZE),"write");
-    mpiCheck(read_parallel_float_dataset(filename,(float*)u_host.z,"w",NX,NY,2*NZ,RANK,SIZE),"write");
-    unsigned int count;
-    double *nu;
-    mpiCheck(read_parallel_float_variables(filename,time_elapsed,nu,&count,NX,NY,NZ,RANK,SIZE),"write");
+    mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"read checkpoint u");
+    mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.y,"v",NX,NY,2*NZ,RANK,SIZE),"read checkpoint v");
+    mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.z,"w",NX,NY,2*NZ,RANK,SIZE),"read checkpoint w");
+    unsigned int count=0;
+    double nu=0.0;
+    mpiCheck(read_parallel_float_variables((char *)filename,time_elapsed,&nu,&count,NX,NY,NZ,RANK,SIZE),"read checkpoint metadata");
+    mpiCheck(MPI_Bcast(time_elapsed,1,MPI_DOUBLE,0,MPI_COMM_WORLD),"checkpoint time");
+    mpiCheck(MPI_Bcast(&nu,1,MPI_DOUBLE,0,MPI_COMM_WORLD),"checkpoint viscosity");
+    mpiCheck(MPI_Bcast(&count,1,MPI_UNSIGNED,0,MPI_COMM_WORLD),"checkpoint step");
+    const double expected_nu=1.0/REYNOLDS;
+    if(!isfinite(*time_elapsed) || *time_elapsed<0.0 || count>(unsigned int)INT_MAX ||
+       !isfinite(nu) || nu!=expected_nu) {
+      if(RANK==0)
+        fprintf(stderr,"Invalid or incompatible checkpoint metadata in '%s' (time=%.17g, step=%u, nu=%.17g; expected nu=%.17g)\n",
+                filename,*time_elapsed,count,nu,expected_nu);
+      MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
     *counter=(int)count;
     
     if(RANK==0){
-    printf("\nStarting simulation at (time,counter,Re)=%e,%d,%e",*time_elapsed,*counter,1.0/(*nu));
+    printf("\nRestarting simulation at (time,step)=(%.17g,%d)",*time_elapsed,*counter);
     }
   
-    cudaCheck(cudaMemcpy(u.x,u_host.x, NY*NZ*sizeof(float2), cudaMemcpyHostToDevice),"MemInfo1_A");
+    cudaCheck(cudaMemcpy(u.x,u_host.x, size, cudaMemcpyHostToDevice),"checkpoint u copy");
     cudaCheck(cudaMemcpy(u.y,u_host.y, size, cudaMemcpyHostToDevice),"MemInfo1_A");
     cudaCheck(cudaMemcpy(u.z,u_host.z, size, cudaMemcpyHostToDevice),"MemInfo1_A");
-  
-    recovertFourier(u);
-    dealias(u);
     
     free(u_host.x);
     free(u_host.y);
@@ -183,7 +164,7 @@ void readU(vectorField u,double* time_elapsed,int* counter,const char* folder,ca
   
 
 
-static void writeU(vectorField u,int counter,double time_elapsed,const char* folder,case_config_t *config){
+static void write_checkpoint(vectorField u,int counter,double time_elapsed,const char* folder){
 
     vectorField u_host;
 
@@ -198,24 +179,40 @@ static void writeU(vectorField u,int counter,double time_elapsed,const char* fol
    cudaCheck(cudaMemcpy(u_host.y,u.y,size,cudaMemcpyDeviceToHost),"MemInfo1_B");
    cudaCheck(cudaMemcpy(u_host.z,u.z,size,cudaMemcpyDeviceToHost),"MemInfo1_B");
    
-   char filename[256];
+   char filename[256], temporary[272];
    char filenumber[256];
    const size_t folder_length=strlen(folder);
    const char *separator=(folder_length && folder[folder_length-1]!='/' && folder[folder_length-1]!='\\') ? "/" : "";
-   sprintf(filenumber,"hit.1024.%05d.h5",counter);
+   sprintf(filenumber,"checkpoint.%08d.h5",counter);
    if(snprintf(filename,sizeof(filename),"%s%s%s",folder,separator,filenumber)>=(int)sizeof(filename)) {
-     fprintf(stderr,"Snapshot output path is too long\n");
+     fprintf(stderr,"Checkpoint output path is too long\n");
      MPI_Abort(MPI_COMM_WORLD,1); abort();
    }
-   if(RANK==0) ensure_output_parent(filename);
-   mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create snapshot output directory");
+   if(snprintf(temporary,sizeof(temporary),"%s.tmp",filename)>=(int)sizeof(temporary)) {
+     fprintf(stderr,"Checkpoint temporary path is too long\n");
+     MPI_Abort(MPI_COMM_WORLD,1); abort();
+   }
+   if(RANK==0) {
+     ensure_output_parent(filename);
+     struct stat existing;
+     if(stat(filename,&existing)==0) {
+       fprintf(stderr,"Checkpoint already exists: %s\n",filename);
+       MPI_Abort(MPI_COMM_WORLD,1); abort();
+     }
+   }
+   mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create checkpoint output directory");
    if(RANK==0){
-    printf("\nWriting to: %s", filename);
+    printf("\nWriting checkpoint: %s", filename);
    }
    
    
    double nu=1.0/REYNOLDS;
-   mpiCheck(wrte_parallel_float_all(filename,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write");
+   mpiCheck(wrte_parallel_float_all(temporary,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write checkpoint");
+   if(RANK==0 && rename(temporary,filename)!=0) {
+     fprintf(stderr,"Cannot finalize checkpoint '%s': %s\n",filename,strerror(errno));
+     MPI_Abort(MPI_COMM_WORLD,1); abort();
+   }
+   mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"finalize checkpoint");
    
    /*
    char filename_U[128];
@@ -262,19 +259,12 @@ static void writeU(vectorField u,int counter,double time_elapsed,const char* fol
 
 }
 
-int RK3step(vectorField u,float* time, case_config_t *config)
+int RK3step(vectorField u,double* time,int starting_counter,case_config_t *config)
 {
 	
-	static double time_elapsed=0.0f;
-	//static int counter=0;	
+	double time_elapsed=*time;
         int counter_in=0;
-        int counter=0;
-
-
-	readTime(&counter,&time_elapsed,config->restart_file);
-  
-	//counter=200;
-	//readU(u,&time_elapsed,&counter,"./",config);
+        int counter=starting_counter;
   
 	//counter=counter*30;
 	printf("initial_time=%d,%e",counter,time_elapsed);
@@ -302,7 +292,7 @@ int RK3step(vectorField u,float* time, case_config_t *config)
     turnover_history turnovers = {};
     budget_history budget = {};
     FILE *budget_file = open_energy_budget(config);
-    int last_snapshot_step = -1;
+    int last_checkpoint_step = -1;
 
 	//RK2 time steps	
 	double start_timer=MPI_Wtime();
@@ -433,18 +423,17 @@ timer = MPI_Wtime()-timer;
         //calcCascadeFluxes(u,uw,r,AUX,time_elapsed,counter,config);
 	}
 
-	//Write movie data
-    if (config->snapshots_every > 0 && counter % config->snapshots_every == 0) {
-        // Use the actual simulation step so interval changes cannot alias indices.
-        writeU(u,counter,time_elapsed,config->snapshot_directory,config);
-        last_snapshot_step = counter;
+	//Write restart state after completed RK3 steps.
+    if (config->checkpoints_every > 0 && counter % config->checkpoints_every == 0) {
+        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory);
+        last_checkpoint_step = counter;
     }
 
 
 	}
 
-    if (config->snapshots_write_final && last_snapshot_step != counter)
-        writeU(u,counter,time_elapsed,config->snapshot_directory,config);
+    if (config->checkpoints_write_final && last_checkpoint_step != counter)
+        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory);
 
 	
   double total_timer=MPI_Wtime()-start_timer;

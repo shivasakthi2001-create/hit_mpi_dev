@@ -298,20 +298,26 @@ void starSimulation(void){
     const std::string budget_file_path = resolve_output_path(output_root_value, budget_file_value);
     case_config.budget_file = budget_file_path.c_str();
 
-    // Missing settings preserve the previous 30-step cadence and final write.
-    case_config.snapshots_every = 30;
-    case_config.snapshots_write_final = 1;
-    config_lookup_int(&config, "application.snapshots.every", &case_config.snapshots_every);
-    config_lookup_bool(&config, "application.snapshots.write_final", &case_config.snapshots_write_final);
-    const char *snapshot_directory_value = ".";
-    config_lookup_string(&config, "application.snapshots.directory", &snapshot_directory_value);
-    const std::string snapshot_directory_path = resolve_output_path(output_root_value, snapshot_directory_value);
-    case_config.snapshot_directory = snapshot_directory_path.c_str();
+    // The checkpoint group supersedes the old snapshots name. Keep the old
+    // settings as fallbacks so existing run files remain usable.
+    case_config.checkpoints_every = 30;
+    case_config.checkpoints_write_final = 1;
+    if(!config_lookup_int(&config, "application.checkpoints.every", &case_config.checkpoints_every))
+      config_lookup_int(&config, "application.snapshots.every", &case_config.checkpoints_every);
+    if(!config_lookup_bool(&config, "application.checkpoints.write_final", &case_config.checkpoints_write_final))
+      config_lookup_bool(&config, "application.snapshots.write_final", &case_config.checkpoints_write_final);
+    const char *checkpoint_directory_value = ".";
+    if(!config_lookup_string(&config, "application.checkpoints.directory", &checkpoint_directory_value))
+      config_lookup_string(&config, "application.snapshots.directory", &checkpoint_directory_value);
+    const std::string checkpoint_directory_path = resolve_output_path(output_root_value, checkpoint_directory_value);
+    case_config.checkpoint_directory = checkpoint_directory_path.c_str();
 
     const char *restart_file_value = "timeCounter.out";
     config_lookup_string(&config, "application.restart.counter_file", &restart_file_value);
     const std::string restart_file_path = resolve_output_path(output_root_value, restart_file_value);
     case_config.restart_file = restart_file_path.c_str();
+    const char *restart_from_value = "";
+    config_lookup_string(&config, "application.restart.from", &restart_from_value);
 
     case_config.probes_enabled = 0;
     const char *probe_file_value = "output/probes.h5";
@@ -343,9 +349,15 @@ void starSimulation(void){
 	cudaCheck(cudaMalloc( (void**)&u.y,size),"malloc_t1");
 	cudaCheck(cudaMalloc( (void**)&u.z,size),"malloc_t1");
 
-          
-	//MPI COPY to nodes
-        if (strcmp(case_config.readU, "-") == 0){
+		double time = 0.0;
+		int counter = 0;
+		const bool restarting = restart_from_value && restart_from_value[0];
+
+		if (restarting) {
+		  read_checkpoint(u,&time,&counter,restart_from_value);
+		} else {
+		  // MPI copy of the configured initial condition to nodes.
+	        if (strcmp(case_config.readU, "-") == 0){
             // If the file name is -, then a dummy field is created
             if (RANK == 0){ printf("Creating dummy file.\n");}
             mpiCheck(create_parallel_float((float*)u_host.x,NX,NY,2*NZ,RANK,SIZE),"read");
@@ -373,17 +385,13 @@ void starSimulation(void){
 
 	dealias(u);
 	projectFourier(u);
+		}
 
 	//RK integration
-	
-
-	float time = (float)case_config.time;
-
-	int counter=0;
 
 	if(RANK==0){printf("\nStarting RK iterations");} 
 	
-	counter=RK3step(u,&time,&case_config);
+		counter=RK3step(u,&time,counter,&case_config);
 
 	int mpierr = MPI_Barrier(MPI_COMM_WORLD);
 
