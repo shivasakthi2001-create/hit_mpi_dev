@@ -131,12 +131,13 @@ typedef struct case_config_t {
   int snapshots_every;
   int snapshots_write_final;
   int max_steps; // Maximum additional full steps in this invocation.
+  const char *snapshot_directory;
+  const char *restart_file;
 } case_config_t;
 
 #include "probes.h"
-
-
 #include "statistics.h"
+#include "output_paths.h"
 
 //ONLY FOR NY=NX
 

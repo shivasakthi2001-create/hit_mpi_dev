@@ -22,6 +22,7 @@ int wrte_parallel_double(char *filename, double *x, int Nx, int Ny, int Nz,
 			 int rank, int size);
 
 #include <cstring>
+#include <string>
 
 int stringCmp( const void *a, const void *b)
 {
@@ -244,6 +245,19 @@ void starSimulation(void){
         fprintf(stderr,"application.time must be finite and >= 0; application.max_steps is required and must be an integer >= 0\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+	const char *output_root_value = "";
+	config_lookup_string(&config, "application.output.root", &output_root_value);
+	const char *statfile_value = config_setting_get_string(config_lookup(&config,"application.statfile"));
+	const char *legacy_path_value = config_setting_get_string(config_lookup(&config,"application.path"));
+	const char *write_u_value = config_setting_get_string(config_lookup(&config,"application.write.U"));
+	const char *write_v_value = config_setting_get_string(config_lookup(&config,"application.write.V"));
+	const char *write_w_value = config_setting_get_string(config_lookup(&config,"application.write.W"));
+	const std::string statfile_path = resolve_output_path(output_root_value, statfile_value);
+	const std::string legacy_output_path = resolve_output_path(output_root_value, legacy_path_value);
+	const std::string write_u_path = resolve_output_path(output_root_value, write_u_value);
+	const std::string write_v_path = resolve_output_path(output_root_value, write_v_value);
+	const std::string write_w_path = resolve_output_path(output_root_value, write_w_value);
+
 	case_config_t case_config = {
 	  cfl,
 	  end_time,
@@ -254,11 +268,11 @@ void starSimulation(void){
 	  (char *) config_setting_get_string(config_lookup(&config,"application.read.U")),
 	  (char *) config_setting_get_string(config_lookup(&config,"application.read.V")),
 	  (char *) config_setting_get_string(config_lookup(&config,"application.read.W")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.statfile")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.path")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.write.U")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.write.V")),
-	  (char *) config_setting_get_string(config_lookup(&config,"application.write.W")),
+	  const_cast<char *>(statfile_path.c_str()),
+	  const_cast<char *>(legacy_output_path.c_str()),
+	  const_cast<char *>(write_u_path.c_str()),
+	  const_cast<char *>(write_v_path.c_str()),
+	  const_cast<char *>(write_w_path.c_str()),
 	};
 
     case_config.max_steps=max_steps;
@@ -266,32 +280,47 @@ void starSimulation(void){
     // Spectrum collection is independent of scalar statistics and probes.
     case_config.spectrum_enabled = 0;
     case_config.spectrum_every = 5;
-    case_config.spectrum_file = "output/energy_spectrum.csv";
+    const char *spectrum_file_value = "output/energy_spectrum.csv";
     config_lookup_bool(&config, "application.energy_spectrum.enabled", &case_config.spectrum_enabled);
     config_lookup_int(&config, "application.energy_spectrum.every", &case_config.spectrum_every);
-    config_lookup_string(&config, "application.energy_spectrum.file", &case_config.spectrum_file);
+    config_lookup_string(&config, "application.energy_spectrum.file", &spectrum_file_value);
+    const std::string spectrum_file_path = resolve_output_path(output_root_value, spectrum_file_value);
+    case_config.spectrum_file = spectrum_file_path.c_str();
 
     case_config.spectrum_components = 0;
     config_lookup_bool(&config, "application.energy_spectrum.components", &case_config.spectrum_components);
     case_config.budget_enabled = 0;
     case_config.budget_every = 5;
-    case_config.budget_file = "output/energy_budget.csv";
+    const char *budget_file_value = "output/energy_budget.csv";
     config_lookup_bool(&config, "application.energy_budget.enabled", &case_config.budget_enabled);
     config_lookup_int(&config, "application.energy_budget.every", &case_config.budget_every);
-    config_lookup_string(&config, "application.energy_budget.file", &case_config.budget_file);
+    config_lookup_string(&config, "application.energy_budget.file", &budget_file_value);
+    const std::string budget_file_path = resolve_output_path(output_root_value, budget_file_value);
+    case_config.budget_file = budget_file_path.c_str();
 
     // Missing settings preserve the previous 30-step cadence and final write.
     case_config.snapshots_every = 30;
     case_config.snapshots_write_final = 1;
     config_lookup_int(&config, "application.snapshots.every", &case_config.snapshots_every);
     config_lookup_bool(&config, "application.snapshots.write_final", &case_config.snapshots_write_final);
+    const char *snapshot_directory_value = ".";
+    config_lookup_string(&config, "application.snapshots.directory", &snapshot_directory_value);
+    const std::string snapshot_directory_path = resolve_output_path(output_root_value, snapshot_directory_value);
+    case_config.snapshot_directory = snapshot_directory_path.c_str();
+
+    const char *restart_file_value = "timeCounter.out";
+    config_lookup_string(&config, "application.restart.counter_file", &restart_file_value);
+    const std::string restart_file_path = resolve_output_path(output_root_value, restart_file_value);
+    case_config.restart_file = restart_file_path.c_str();
 
     case_config.probes_enabled = 0;
-    case_config.probe_file = "output/probes.h5";
+    const char *probe_file_value = "output/probes.h5";
     case_config.probe_order = 8;
     config_lookup_bool(&config, "application.probes.enabled", &case_config.probes_enabled);
-    config_lookup_string(&config, "application.probes.file", &case_config.probe_file);
+    config_lookup_string(&config, "application.probes.file", &probe_file_value);
     config_lookup_int(&config, "application.probes.interpolation_order", &case_config.probe_order);
+    const std::string probe_file_path = resolve_output_path(output_root_value, probe_file_value);
+    case_config.probe_file = probe_file_path.c_str();
 
 	// Initialize CUDA/FFT resources after validating the configuration.
     setUp();
@@ -373,6 +402,12 @@ void starSimulation(void){
          }
         else{
             if (RANK == 0){ printf("Writing output.\n");}
+	        if (RANK == 0) {
+	          ensure_output_parent(case_config.writeU);
+	          ensure_output_parent(case_config.writeV);
+	          ensure_output_parent(case_config.writeW);
+	        }
+	        mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create final output directories");
         mpiCheck(wrte_parallel_float(case_config.writeU,(float*)u_host.x,NX,NY,2*NZ,RANK,SIZE),"write");
         mpiCheck(wrte_parallel_float(case_config.writeV,(float*)u_host.y,NX,NY,2*NZ,RANK,SIZE),"write");
         mpiCheck(wrte_parallel_float(case_config.writeW,(float*)u_host.z,NX,NY,2*NZ,RANK,SIZE),"write");

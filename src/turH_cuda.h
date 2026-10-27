@@ -42,15 +42,31 @@ typedef struct case_config_t {
   double time; // Absolute simulation end time.
   float resolution;
   int forcing;
+  int tauS;
   int stats_every;
   char *readU;
   char *readV;
   char *readW;
   char *statfile;
+  char *path;
   char *writeU;
   char *writeV;
   char *writeW;
+  int probes_enabled;
+  const char *probe_file;
+  int probe_order;
+  int spectrum_enabled;
+  int spectrum_every;
+  const char *spectrum_file;
+  int spectrum_components;
+  int budget_enabled;
+  int budget_every;
+  const char *budget_file;
+  int snapshots_every;
+  int snapshots_write_final;
   int max_steps; // Maximum additional full steps in this invocation.
+  const char *snapshot_directory;
+  const char *restart_file;
 } case_config_t;
 
 #include "probes.h"

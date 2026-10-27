@@ -41,41 +41,44 @@ def main():
         config = config.replace("every = 30;", "every = 0;").replace("write_final = true;", "write_final = false;")
         for component in "UVW":
             config = config.replace("initial-conditions/ISO512" + component + ".00.000.h5", str(inputs / (component + ".h5")))
-            config = config.replace("output/ISO512" + component + ".00.001.h5", "-")
+            config = config.replace("raw/fields/final/ISO512" + component + ".00.001.h5", "-")
         (folder / "run.conf").write_text(config)
+        result = folder / "results/hit512"
         if start is not None:
-            (folder / "timeCounter.out").write_text(str(start[0]) + "\n" + format(start[1], ".17g") + "\n")
-        result = subprocess.run(["mpirun", "--bind-to", "none", "--oversubscribe", "-np", str(ranks or args.ranks), str(exe)],
-                                cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
-        (folder / "solver.log").write_text(result.stdout)
+            restart = result / "restart/timeCounter.out"
+            restart.parent.mkdir(parents=True, exist_ok=True)
+            restart.write_text(str(start[0]) + "\n" + format(start[1], ".17g") + "\n")
+        process = subprocess.run(["mpirun", "--bind-to", "none", "--oversubscribe", "-np", str(ranks or args.ranks), str(exe)],
+                                 cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
+        (folder / "solver.log").write_text(process.stdout)
         if invalid:
-            assert result.returncode != 0, (name, "invalid run limits were accepted")
-            assert "application." in result.stdout, (name, result.stdout)
-            assert "Reading start files" not in result.stdout, (name, "input read before validation")
-            assert "# Running on" not in result.stdout, (name, "GPU initialized before validation")
-            assert not (folder / "output").exists(), (name, "output created before validation")
+            assert process.returncode != 0, (name, "invalid run limits were accepted")
+            assert "application." in process.stdout, (name, process.stdout)
+            assert "Reading start files" not in process.stdout, (name, "input read before validation")
+            assert "# Running on" not in process.stdout, (name, "GPU initialized before validation")
+            assert not result.exists(), (name, "output created before validation")
             if mismatch:
-                assert "ERROR: configuration does not match this executable" in result.stdout
-                assert "application.NSS: configured=" in result.stdout and "compiled=32" in result.stdout
-                assert "application.RES: configured=" in result.stdout and "compiled=2" in result.stdout
+                assert "ERROR: configuration does not match this executable" in process.stdout
+                assert "application.NSS: configured=" in process.stdout and "compiled=32" in process.stdout
+                assert "application.RES: configured=" in process.stdout and "compiled=2" in process.stdout
             reports.append({"case": name, "rejected": True})
             return
-        assert result.returncode == 0, (name, result.stdout)
-        count, final = (folder / "timeCounter.out").read_text().split()
+        assert process.returncode == 0, (name, process.stdout)
+        count, final = (result / "restart/timeCounter.out").read_text().split()
         count, final = int(count), float(final)
         initial_count, initial_time = start if start is not None else (0, 0.0)
         assert count - initial_count == expected_steps, (name, count, result.stdout)
         assert math.isfinite(final) and final <= max(float(end), initial_time), (name, final)
         if expected_time is not None:
             assert final == expected_time, (name, final, expected_time)
-        rows = list(csv.DictReader((folder / "output/statistics_small.dat").open()))
+        rows = list(csv.DictReader((result / "statistics/flow.csv").open()))
         assert len(rows) == expected_steps, (name, len(rows))
         for row in rows:
             assert float(row["dt"]) > 0
         if rows:
             actual_end = float(rows[-1]["time"]) + float(rows[-1]["dt"])
             assert math.isclose(actual_end, final, rel_tol=1e-7, abs_tol=1e-15), (name, actual_end, final)
-        assert "nan sec" not in result.stdout.lower() and "inf sec" not in result.stdout.lower()
+        assert "nan sec" not in process.stdout.lower() and "inf sec" not in process.stdout.lower()
         reports.append({"case": name, "additional_steps": expected_steps, "final_step": count, "final_time": final})
 
     for name,nss,res in [("nss-mismatch","64","2.0"),("res-mismatch","32","3.0"),
@@ -93,7 +96,7 @@ def main():
     execute("cfl-one-integer", steps="1", expected_steps=1, cfl="1")
     execute("cfl-quarter-two-ranks", steps="1", expected_steps=1, cfl="0.25", ranks=2)
     def first_dt(name):
-        with (root / name / "output/statistics_small.dat").open() as source:
+        with (root / name / "results/hit512/statistics/flow.csv").open() as source:
             return float(next(csv.DictReader(source))["dt"])
     base_dt=first_dt("steps-first")
     assert math.isclose(first_dt("cfl-quarter"),base_dt/2,rel_tol=2e-6)
@@ -102,7 +105,7 @@ def main():
     for name,value in [("missing-cfl",None),("zero-cfl","0.0"),("negative-cfl","-0.5"),
                        ("string-cfl",'"0.5"'),("bool-cfl","true"),("huge-cfl","1e100"),("tiny-cfl","1e-100")]:
         execute(name,invalid=True,cfl=value)
-    first_rows = list(csv.DictReader((root / "steps-first/output/statistics_small.dat").open()))
+    first_rows = list(csv.DictReader((root / "steps-first/results/hit512/statistics/flow.csv").open()))
     intermediate_end = 1.5 * float(first_rows[0]["dt"])
     execute("time-after-full-step", end=format(intermediate_end,".17g"), steps="10", expected_steps=2, expected_time=intermediate_end)
     execute("configured-500-steps", end="100000.0", steps="500", expected_steps=500)

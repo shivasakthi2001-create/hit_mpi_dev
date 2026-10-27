@@ -5,7 +5,8 @@ Both RK2 and RK3 write a CSV file while the simulation runs. Configure it in
 
 ```text
 stats_every = 50;
-statfile = "output/statistics_small.dat";
+output: { root = "results/hit512"; };
+statfile = "statistics/flow.csv";
 ```
 
 Set `stats_every = 1` to sample every time step; values <= 0 disable statistics.
@@ -80,7 +81,7 @@ periodic volume:
 probes:
 {
   enabled = true;
-  file = "output/probes.h5";
+  file = "raw/probes/probes.h5";
   interpolation_order = 8;
 };
 ```
@@ -163,7 +164,8 @@ for arbitrary turbulent fields.
 
 `application.energy_spectrum` has independent `enabled` (default false),
 `every` (default 5, must be positive when enabled), and `file`
-(default `output/energy_spectrum.csv`) settings. The supplied run.conf enables it.
+(default `output/energy_spectrum.csv` when no output root is configured) settings.
+The supplied run.conf enables it and stores it below `results/hit512/statistics/`.
 Set `enabled = false` to skip all spectrum kernels, MPI communication and output.
 It still works with `stats_every = 0` and probes disabled.
 
@@ -220,7 +222,8 @@ is false when absent. `enabled = false` disables both total and component spectr
 At N=512 component histograms use about 2.61 MiB temporary device memory per rank.
 
 application.energy_budget has independent enabled (default false), every
-(default 5, positive when enabled), and file (default output/energy_budget.csv)
+(default 5, positive when enabled), and file (default output/energy_budget.csv
+when no output root is configured)
 settings. The supplied run.conf enables it at every=5 and enables components.
 When budget and scalar samples coincide, their Fourier reduction is shared.
 When only the budget is sampled, no physical-space maximum is requested.
@@ -280,6 +283,9 @@ simulation was launched. Logs and storage calculations are saved in
 (default 30 steps when absent). Values <= 0 disable periodic snapshots.
 `application.snapshots.write_final` independently controls a final snapshot
 (default true). Set every=0 and write_final=false to disable all these snapshots.
+`application.snapshots.directory` selects their directory and defaults to `.`
+for legacy configurations. Relative paths are placed below
+`application.output.root` when that optional root is configured.
 The three final velocity files configured under application.write remain separate.
 These settings control RK3; RK2 does not use this snapshot writer.
 

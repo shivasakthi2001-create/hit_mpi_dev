@@ -44,6 +44,7 @@ set(HIT_CPU_SOURCES
     src/hit_mpi.c
     src/main.c
     src/memory.c
+    src/output_paths.c
     src/random.c
     src/RK2.c
     src/RK3.c
