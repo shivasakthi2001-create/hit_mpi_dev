@@ -131,10 +131,12 @@ typedef struct case_config_t {
   const char *budget_file;
   int checkpoints_every;
   int checkpoints_write_final;
+  int checkpoints_reduced;
   int max_steps; // Maximum additional full steps in this invocation.
   const char *checkpoint_directory;
   const char *restart_file;
   const char *read_file;
+  int write_reduced;
 } case_config_t;
 
 #include "probes.h"
@@ -357,10 +359,13 @@ int wrte_parallel_float_plane(char *filename, float *x, int NY, int NZ,
        int rank, int size);
 int wrte_parallel_float_all(char *filename, vectorField u, double time,double nu,unsigned int counter,int NX, int NY, int NZ,
 			 int rank, int size);
+int wrte_parallel_float_reduced(char *filename, vectorField u, double time,double nu,unsigned int counter,int NX, int NY, int NZ,
+			 int rank, int size);
 int read_parallel_float_variables(char *filename, double* time,double* nu,unsigned int* counter, int NX, int NY, int NZ,
 			 int rank, int size);
 int read_parallel_float_plane(char *filename, float *x,const char* dataset, int NX, int NY, int NZ,
 			 int rank, int size);
+int velocity_file_is_reduced(const char *filename, int rank);
 int read_parallel_float_dataset(char *filename, float *x,const char* dataset, int NX, int NY, int NZ,
        int rank, int size);
 extern void recovertFourier(vectorField u);

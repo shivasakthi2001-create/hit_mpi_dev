@@ -45,6 +45,7 @@ statfile = "statistics/flow.csv";
 
 checkpoints:
 {
+  reduced = false;
   every = 100;
   write_final = true;
   directory = "raw/checkpoints";
@@ -58,6 +59,7 @@ restart:
 
 write:
 {
+  reduced = false;
   file = "raw/fields/final/velocity.h5";
 };
 
@@ -124,6 +126,28 @@ probes can append, but spectrum and budget files deliberately reject an existing
 path, and their accumulated diagnostic histories are not solver checkpoint state.
 `counter_file` is a small end-of-job status record; it is not sufficient restart
 state and is never used instead of `restart.from`.
+
+### Reduced warm-restart/archive format
+
+Set `checkpoints.reduced = true` to store full `v` and `w` datasets plus only
+the `u_kx0` plane. On restart, the solver reconstructs all `kx != 0` values with
+`u = -(ky*v + kz*w)/kx`; the stored plane supplies modes where division by kx
+is impossible. Reduced checkpoint names end in `.reduced.h5` and are detected
+automatically by `restart.from`.
+
+Set `write.reduced = true` to use the same representation for the configured
+final archive. At N=512 this is approximately 1.079 GB instead of 1.617 GB.
+This format is deliberately opt-in and approximate: current projected fields
+reconstruct with small floating-point error, so use full files for ground truth,
+bitwise comparisons, and authoritative restarts.
+
+`read.file` detects the same reduced layout automatically. A reduced initial
+condition must be created by first loading the full field and applying the
+solver's normal dealiasing and Fourier projection, then writing `v`, `w`, and
+`u_kx0`. Dropping U from the raw ISO512 input is not equivalent: after startup
+projection it changes the velocity L2 norm by 62.7% and removes about half of
+the energy. The repository's `ISO512.00.000.projected-reduced.h5` was produced
+by a zero-timestep solver run so it represents the normal initialized state.
 
 ### Lichtenberg, two GPUs
 

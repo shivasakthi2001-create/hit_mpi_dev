@@ -65,10 +65,12 @@ typedef struct case_config_t {
   const char *budget_file;
   int checkpoints_every;
   int checkpoints_write_final;
+  int checkpoints_reduced;
   int max_steps; // Maximum additional full steps in this invocation.
   const char *checkpoint_directory;
   const char *restart_file;
   const char *read_file;
+  int write_reduced;
 } case_config_t;
 
 #include "probes.h"

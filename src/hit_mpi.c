@@ -603,12 +603,12 @@ void reduceSUM(float* sum,float* sum_all){
 
 }
 
-int wrte_parallel_float_all(char *filename, vectorField u, double time,double nu,unsigned int counter,int NX, int NY, int NZ,
-			 int rank, int size){
+static int wrte_parallel_float_state(char *filename, vectorField u, double time,double nu,unsigned int counter,int NX, int NY, int NZ,
+			 int rank, int size, int reduced){
   int i,j,k;
   int MPIErr;
   herr_t H5Err;
-  hid_t fileid,dspaceid,dspaceid_nu,dspaceid_t,dspaceid_c,mspaceid, dsetid_u,dsetid_v,dsetid_w;
+  hid_t fileid,dspaceid,dspaceid_nu,dspaceid_t,dspaceid_c,dspaceid_u=-1,mspaceid, dsetid_u,dsetid_v,dsetid_w;
   hid_t dsetid_nu,dsetid_t,dsetid_c;
   hsize_t sizem[3], sized[3], start[3], stride[3], count[3];
   float *aux;
@@ -754,32 +754,43 @@ int wrte_parallel_float_all(char *filename, vectorField u, double time,double nu
   x=(float*)u.x;
 
 
-  if (rank == 0){
-    dsetid_u = H5Dcreate(fileid, "u", H5T_NATIVE_FLOAT, dspaceid,
-                         H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-  }
+  if(reduced) {
+    if(rank==0) {
+      hsize_t sized_u[2]={(hsize_t)NY,(hsize_t)NZ};
+      dspaceid_u=H5Screate_simple(2,sized_u,sized_u);
+      dsetid_u=H5Dcreate(fileid,"u_kx0",H5T_NATIVE_FLOAT,dspaceid_u,
+                         H5P_DEFAULT,H5P_DEFAULT,H5P_DEFAULT);
+      H5Err=H5Dwrite(dsetid_u,H5T_NATIVE_FLOAT,H5S_ALL,H5S_ALL,H5P_DEFAULT,x);
+    }
+    MPIErr=MPI_Barrier(MPI_COMM_WORLD);
+  } else {
+    if (rank == 0){
+      dsetid_u = H5Dcreate(fileid, "u", H5T_NATIVE_FLOAT, dspaceid,
+                           H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    }
 
-  for (i=0; i<NX; i++){
-    if (i/myNX == rank){
+    for (i=0; i<NX; i++){
+      if (i/myNX == rank){
       for (j=0; j<NY; j++){
         for (k=0; k<NZ; k++){
           aux[j*NZ + k] = x[(i%myNX)*NY*NZ + j*NZ + k];
         }
       }
       if (rank != 0) MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD);
+      }
+      if (rank == 0){
+        if (i/myNX != 0)
+          MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD,MPI_STATUS_IGNORE);
+        mspaceid = H5Screate_simple(3,sizem,sizem);
+        start[0] = 0;
+        H5Err = H5Sselect_hyperslab(mspaceid,H5S_SELECT_SET,start,stride,count,sizem);
+        start[0] = i;
+        H5Err = H5Sselect_hyperslab(dspaceid,H5S_SELECT_SET,start,stride,count,sizem);
+        H5Err = H5Dwrite(dsetid_u,H5T_NATIVE_FLOAT,mspaceid,dspaceid,H5P_DEFAULT,aux);
+        H5Err = H5Sclose(mspaceid);
+      }
+      MPIErr = MPI_Barrier(MPI_COMM_WORLD);
     }
-    if (rank == 0){
-      if (i/myNX != 0)
-        MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD,MPI_STATUS_IGNORE);
-      mspaceid = H5Screate_simple(3,sizem,sizem);
-      start[0] = 0;
-      H5Err = H5Sselect_hyperslab(mspaceid,H5S_SELECT_SET,start,stride,count,sizem);
-      start[0] = i;
-      H5Err = H5Sselect_hyperslab(dspaceid,H5S_SELECT_SET,start,stride,count,sizem);
-      H5Err = H5Dwrite(dsetid_u,H5T_NATIVE_FLOAT,mspaceid,dspaceid,H5P_DEFAULT,aux);
-      H5Err = H5Sclose(mspaceid);
-    }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
   }
 
   if (rank == 0){
@@ -835,6 +846,7 @@ int wrte_parallel_float_all(char *filename, vectorField u, double time,double nu
   H5Err = H5Sclose(dspaceid_t);
   H5Err = H5Sclose(dspaceid_c);
   H5Err = H5Sclose(dspaceid_nu);
+  if(reduced) H5Err = H5Sclose(dspaceid_u);
 
   H5Err = H5Fclose(fileid);
   
@@ -844,6 +856,16 @@ int wrte_parallel_float_all(char *filename, vectorField u, double time,double nu
   
   free(aux);
   return MPIErr;
+}
+
+int wrte_parallel_float_all(char *filename, vectorField u, double time,double nu,unsigned int counter,int NX, int NY, int NZ,
+			 int rank, int size){
+  return wrte_parallel_float_state(filename,u,time,nu,counter,NX,NY,NZ,rank,size,0);
+}
+
+int wrte_parallel_float_reduced(char *filename, vectorField u, double time,double nu,unsigned int counter,int NX, int NY, int NZ,
+			 int rank, int size){
+  return wrte_parallel_float_state(filename,u,time,nu,counter,NX,NY,NZ,rank,size,1);
 }
 
 int read_parallel_float_dataset(char *filename, float *x,const char* dataset, int NX, int NY, int NZ,
@@ -879,7 +901,7 @@ int read_parallel_float_dataset(char *filename, float *x,const char* dataset, in
   MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
   if(!valid) {
     if(rank==0) {
-      fprintf(stderr,"Checkpoint dataset '%s' in '%s' is missing or does not have shape %dx%dx%d\n",
+      fprintf(stderr,"Velocity dataset '%s' in '%s' is missing or does not have shape %dx%dx%d\n",
               dataset,filename,NX,NY,NZ);
       if(dspaceid>=0) H5Sclose(dspaceid);
       if(dsetid>=0) H5Dclose(dsetid);
@@ -949,40 +971,62 @@ int read_parallel_float_dataset(char *filename, float *x,const char* dataset, in
 
 int read_parallel_float_plane(char *filename, float *x,const char* dataset, int NX, int NY, int NZ,
 			 int rank, int size){
-  int i,j,k;
-  int MPIErr;
-  herr_t H5Err;
-  hid_t fileid, dsetid, dspaceid, mspaceid;
-  hsize_t sizem[2], sized[2], start[2], stride[2], count[2];
+  int j,k;
+  int MPIErr=MPI_SUCCESS;
+  int valid=1;
+  hid_t fileid=-1, dsetid=-1, dspaceid=-1;
   float *aux;
-  
-  int myNX = NX/size;
 
   aux = (float *) malloc(NY*NZ*sizeof(float));
-
-  i=0;
   
   if (rank == 0){
     fileid = H5Fopen(filename, H5F_ACC_RDONLY, H5P_DEFAULT);
-    dsetid = H5Dopen(fileid, dataset, H5P_DEFAULT);
-    dspaceid = H5Dget_space(dsetid);
-  
-	H5Err = H5Dread(dsetid,H5T_NATIVE_FLOAT,dspaceid,dspaceid,
-			H5P_DEFAULT,aux);
-	
-	for (j=0; j<NY; j++){
-	  for (k=0; k<NZ; k++){
-	    x[(i%myNX)*NY*NZ + j*NZ + k] = aux[j*NZ + k];
-	  }
-	}
-   
-    H5Err = H5Dclose(dsetid);
-    H5Err = H5Sclose(dspaceid);
-    H5Err = H5Fclose(fileid);
+    if(fileid<0) valid=0;
+    if(valid && (dsetid=H5Dopen(fileid,dataset,H5P_DEFAULT))<0) valid=0;
+    if(valid && (dspaceid=H5Dget_space(dsetid))<0) valid=0;
+    hsize_t actual[2]={0,0};
+    if(valid && (H5Sget_simple_extent_ndims(dspaceid)!=2 ||
+                 H5Sget_simple_extent_dims(dspaceid,actual,NULL)<0 ||
+                 actual[0]!=(hsize_t)NY || actual[1]!=(hsize_t)NZ)) valid=0;
+    if(valid && H5Dread(dsetid,H5T_NATIVE_FLOAT,H5S_ALL,H5S_ALL,H5P_DEFAULT,aux)<0) valid=0;
+    if(valid)
+      for(j=0;j<NY;j++) for(k=0;k<NZ;k++) x[j*NZ+k]=aux[j*NZ+k];
+    if(dspaceid>=0) H5Sclose(dspaceid);
+    if(dsetid>=0) H5Dclose(dsetid);
+    if(fileid>=0) H5Fclose(fileid);
+  }
+
+  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
+  if(!valid) {
+    if(rank==0) fprintf(stderr,"Reduced velocity dataset '%s' in '%s' is missing or does not have shape %dx%d\n",
+                        dataset,filename,NY,NZ);
+    MPI_Abort(MPI_COMM_WORLD,1); abort();
   }
 
   free(aux);
   return MPIErr;
+}
+
+int velocity_file_is_reduced(const char *filename, int rank){
+  int reduced=0, valid=1;
+  if(rank==0) {
+    hid_t file=H5Fopen(filename,H5F_ACC_RDONLY,H5P_DEFAULT);
+    if(file<0) valid=0;
+    else {
+      const htri_t plane=H5Lexists(file,"u_kx0",H5P_DEFAULT);
+      const htri_t full=H5Lexists(file,"u",H5P_DEFAULT);
+      if(plane>0 && full<=0) reduced=1;
+      else if(full<=0) valid=0;
+      H5Fclose(file);
+    }
+  }
+  MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
+  MPI_Bcast(&reduced,1,MPI_INT,0,MPI_COMM_WORLD);
+  if(!valid) {
+    if(rank==0) fprintf(stderr,"Velocity file '%s' contains neither a full u dataset nor a reduced u_kx0 dataset\n",filename);
+    MPI_Abort(MPI_COMM_WORLD,1); abort();
+  }
+  return reduced;
 }
 
 int read_parallel_float_variables(char *filename, double* time,double* nu,unsigned int* counter, int NX, int NY, int NZ,

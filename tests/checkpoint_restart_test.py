@@ -20,6 +20,13 @@ def same_hdf5_contents(left, right):
     assert comparison.returncode == 0, comparison.stdout
 
 
+def close_hdf5_contents(left, right, absolute_tolerance):
+    tool = shutil.which("h5diff")
+    comparison = subprocess.run([tool, "-d", str(absolute_tolerance), str(left), str(right)],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert comparison.returncode == 0, comparison.stdout
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
@@ -33,7 +40,8 @@ def main():
     root = args.output_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
 
-    def run(name, steps, restart="", initial="-", legacy_inputs=None):
+    def run(name, steps, restart="", initial="-", legacy_inputs=None,
+            reduced_checkpoints=False, reduced_final=False):
         folder = root / name
         folder.mkdir()
         result = folder / "result"
@@ -45,6 +53,10 @@ def main():
             assert count == 1, key
         config = re.sub(r'root = "[^"]*";', 'root = "' + result.as_posix() + '";', config)
         config = config.replace("every = 100;", "every = 2;")
+        config = re.sub(r"(checkpoints:\s*\{.*?reduced = )false", r"\1" + str(reduced_checkpoints).lower(),
+                        config, count=1, flags=re.DOTALL)
+        config = re.sub(r"(write:\s*\{.*?reduced = )false", r"\1" + str(reduced_final).lower(),
+                        config, count=1, flags=re.DOTALL)
         config = re.sub(r'(energy_spectrum:\s*\{\s*enabled = )true', r'\1false', config)
         config = re.sub(r'(energy_budget:\s*\{\s*enabled = )true', r'\1false', config)
         config = re.sub(r'(probes:\s*\{\s*enabled = )true', r'\1false', config)
@@ -54,9 +66,13 @@ def main():
             legacy = ('file = "";\n    U = "' + legacy_inputs[0].as_posix() +
                       '";\n    V = "' + legacy_inputs[1].as_posix() +
                       '";\n    W = "' + legacy_inputs[2].as_posix() + '";')
-            config = config.replace('file = "initial-conditions/ISO512.00.000.h5";', legacy)
+            config, count = re.subn(r'(read:\s*\{\s*(?:#[^\n]*\n\s*)*)file = "[^"]*";', r'\1' + legacy,
+                                    config, count=1)
         else:
-            config = config.replace("initial-conditions/ISO512.00.000.h5", Path(initial).as_posix())
+            replacement = r'\1file = "' + Path(initial).as_posix() + '";'
+            config, count = re.subn(r'(read:\s*\{\s*(?:#[^\n]*\n\s*)*)file = "[^"]*";', replacement,
+                                    config, count=1)
+        assert count == 1, "read.file"
         (folder / "run.conf").write_text(config)
         process = subprocess.run(
             ["mpirun", "--bind-to", "none", "--oversubscribe", "-np", str(args.ranks), str(exe)],
@@ -90,6 +106,17 @@ def main():
     same_hdf5_contents(combined_initial / "raw/fields/final/velocity.h5",
                        legacy_initial / "raw/fields/final/velocity.h5")
 
+    # A reduced initial file is safe only after the full field has passed
+    # through startup dealiasing/projection. The solver then reconstructs U
+    # before applying the idempotent startup operations again.
+    reduced_source = run("reduced-initial-source", 0, initial=seed_velocity,
+                         reduced_final=True)
+    reduced_initial_file = reduced_source / "raw/fields/final/velocity.h5"
+    assert reduced_initial_file.stat().st_size < 0.8 * seed_velocity.stat().st_size
+    reduced_initial = run("reduced-initial", 2, initial=reduced_initial_file)
+    close_hdf5_contents(combined_initial / "raw/fields/final/velocity.h5",
+                        reduced_initial / "raw/fields/final/velocity.h5", 1e-6)
+
     continuous = run("continuous", 4, seed_checkpoint)
     first = run("split-1", 2, seed_checkpoint)
     checkpoint = first / "raw/checkpoints/checkpoint.00000002.h5"
@@ -102,9 +129,24 @@ def main():
         left, right = continuous / relative, resumed / relative
         assert left.is_file() and right.is_file(), relative
         same_hdf5_contents(left, right)
+
+    # Reduced state is intentionally approximate but must remain close, be
+    # smaller, and transparently resume through restart.from.
+    reduced_first = run("reduced-1", 2, seed_checkpoint,
+                        reduced_checkpoints=True, reduced_final=True)
+    reduced_checkpoint = reduced_first / "raw/checkpoints/checkpoint.00000002.reduced.h5"
+    full_checkpoint = first / "raw/checkpoints/checkpoint.00000002.h5"
+    assert reduced_checkpoint.stat().st_size < 0.8 * full_checkpoint.stat().st_size
+    listing = subprocess.run(["h5ls", str(reduced_checkpoint)], check=True,
+                             stdout=subprocess.PIPE, text=True).stdout
+    assert "u_kx0" in listing and "v" in listing and "w" in listing
+    assert "u                    Dataset" not in listing
+    reduced_resumed = run("reduced-2", 2, reduced_checkpoint)
+    close_hdf5_contents(continuous / "raw/fields/final/velocity.h5",
+                        reduced_resumed / "raw/fields/final/velocity.h5", 1e-6)
     assert not list((resumed / "raw/checkpoints").glob("*.tmp"))
     print("Combined/legacy input and checkpoint restart equivalence passed:",
-          len(comparisons) + 1, "files")
+          len(comparisons) + 3, "files (including reduced initial and warm restart)")
 
 
 if __name__ == "__main__":

@@ -290,7 +290,18 @@ The old `application.snapshots` keys remain compatibility aliases. Relative path
 with time, viscosity, and step metadata. Older configurations that omit `file`
 and specify `write.U/V/W` continue to produce three separate files.
 Likewise, `application.read.file` loads `u`, `v`, and `w` from one combined
-initial-condition file; legacy `read.U/V/W` inputs remain supported.
+initial-condition file; legacy `read.U/V/W` inputs remain supported. It also
+auto-detects projected reduced initial files containing `v`, `w`, and `u_kx0`,
+reconstructing the other U modes before the standard startup projection.
+
+Optional `application.checkpoints.reduced=true` and
+`application.write.reduced=true` select an approximate V+W+U(kx=0) format.
+The missing U modes are reconstructed from spectral incompressibility when a
+reduced checkpoint is resumed. Full storage remains the default because the
+reconstruction is not bitwise exact; reduced files are intended for warm
+restarts and archives, not ground-truth generation.
+A reduced initial condition is suitable only when it was generated after the
+full raw field passed through the solver's startup dealiasing and projection.
 These settings control RK3; RK2 does not use this checkpoint writer.
 
 Filenames encode the actual simulation step, for example

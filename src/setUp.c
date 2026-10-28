@@ -292,6 +292,8 @@ void starSimulation(void){
     case_config.max_steps=max_steps;
     case_config.write_file=write_file_path.c_str();
     case_config.read_file=read_file_value;
+    case_config.write_reduced=0;
+    config_lookup_bool(&config,"application.write.reduced",&case_config.write_reduced);
 
     // Spectrum collection is independent of scalar statistics and probes.
     case_config.spectrum_enabled = 0;
@@ -318,10 +320,12 @@ void starSimulation(void){
     // settings as fallbacks so existing run files remain usable.
     case_config.checkpoints_every = 30;
     case_config.checkpoints_write_final = 1;
+    case_config.checkpoints_reduced = 0;
     if(!config_lookup_int(&config, "application.checkpoints.every", &case_config.checkpoints_every))
       config_lookup_int(&config, "application.snapshots.every", &case_config.checkpoints_every);
     if(!config_lookup_bool(&config, "application.checkpoints.write_final", &case_config.checkpoints_write_final))
       config_lookup_bool(&config, "application.snapshots.write_final", &case_config.checkpoints_write_final);
+    config_lookup_bool(&config, "application.checkpoints.reduced", &case_config.checkpoints_reduced);
     const char *checkpoint_directory_value = ".";
     if(!config_lookup_string(&config, "application.checkpoints.directory", &checkpoint_directory_value))
       config_lookup_string(&config, "application.snapshots.directory", &checkpoint_directory_value);
@@ -354,7 +358,7 @@ void starSimulation(void){
 
 	// Memory Alloc	
 
-	u_host.x=(float2*)malloc(size);
+	u_host.x=(float2*)calloc(1,size);
 	u_host.y=(float2*)malloc(size);
 	u_host.z=(float2*)malloc(size);
 
@@ -368,6 +372,7 @@ void starSimulation(void){
 		double time = 0.0;
 		int counter = 0;
 		const bool restarting = restart_from_value && restart_from_value[0];
+		bool reduced_initial = false;
 
 		if (restarting) {
 		  read_checkpoint(u,&time,&counter,restart_from_value);
@@ -375,8 +380,12 @@ void starSimulation(void){
 		  // MPI copy of the configured initial condition to nodes. A combined
 		  // file takes precedence; absent read.file retains legacy U/V/W input.
 	        if (case_config.read_file && case_config.read_file[0] && strcmp(case_config.read_file, "-") != 0) {
-            if (RANK == 0) printf("Reading combined initial field: %s\n",case_config.read_file);
-            mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"read initial u");
+            reduced_initial=velocity_file_is_reduced(case_config.read_file,RANK)!=0;
+            if (RANK == 0) printf("Reading %s initial field: %s\n",reduced_initial ? "projected reduced" : "combined",case_config.read_file);
+            if(reduced_initial)
+              mpiCheck(read_parallel_float_plane((char *)case_config.read_file,(float*)u_host.x,"u_kx0",NX,NY,2*NZ,RANK,SIZE),"read initial u kx=0 plane");
+            else
+              mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"read initial u");
             mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.y,"v",NX,NY,2*NZ,RANK,SIZE),"read initial v");
             mpiCheck(read_parallel_float_dataset((char *)case_config.read_file,(float*)u_host.z,"w",NX,NY,2*NZ,RANK,SIZE),"read initial w");
           }
@@ -407,6 +416,7 @@ void starSimulation(void){
 
 	//U sep up
 
+	if(reduced_initial) recovertFourier(u);
 	dealias(u);
 	projectFourier(u);
 		}
@@ -432,13 +442,17 @@ void starSimulation(void){
 	// legacy configurations without application.write.file retain U/V/W files.
         if (case_config.write_file && case_config.write_file[0] && strcmp(case_config.write_file, "-") != 0) {
           if (RANK == 0) {
-            printf("Writing combined final field: %s\n",case_config.write_file);
+            printf("Writing %s final field: %s\n",case_config.write_reduced ? "reduced approximate" : "combined",case_config.write_file);
             ensure_output_parent(case_config.write_file);
           }
           mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create combined final output directory");
           const double nu=1.0/REYNOLDS;
-          mpiCheck(wrte_parallel_float_all((char *)case_config.write_file,u_host,time,nu,(unsigned int)counter,
-                                           NX,NY,2*NZ,RANK,SIZE),"write combined final field");
+          if(case_config.write_reduced)
+            mpiCheck(wrte_parallel_float_reduced((char *)case_config.write_file,u_host,time,nu,(unsigned int)counter,
+                                                 NX,NY,2*NZ,RANK,SIZE),"write reduced final field");
+          else
+            mpiCheck(wrte_parallel_float_all((char *)case_config.write_file,u_host,time,nu,(unsigned int)counter,
+                                             NX,NY,2*NZ,RANK,SIZE),"write combined final field");
         }
         else if (strcmp(case_config.writeU, "-") == 0){
            if (RANK == 0){ printf("Skipping output .\n");}

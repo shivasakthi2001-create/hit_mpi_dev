@@ -119,7 +119,7 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
     size_t size=NXSIZE*NY*NZ*sizeof(float2);
 
 
-    u_host.x=(float2*)malloc(size); 
+    u_host.x=(float2*)calloc(1,size);
     u_host.y=(float2*)malloc(size);
     u_host.z=(float2*)malloc(size);
   
@@ -127,7 +127,11 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
     printf("\nReading checkpoint: %s", filename);
    }
     
-    mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"read checkpoint u");
+    const bool reduced=velocity_file_is_reduced(filename,RANK)!=0;
+    if(reduced)
+      mpiCheck(read_parallel_float_plane((char *)filename,(float*)u_host.x,"u_kx0",NX,NY,2*NZ,RANK,SIZE),"read checkpoint u kx=0 plane");
+    else
+      mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.x,"u",NX,NY,2*NZ,RANK,SIZE),"read checkpoint u");
     mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.y,"v",NX,NY,2*NZ,RANK,SIZE),"read checkpoint v");
     mpiCheck(read_parallel_float_dataset((char *)filename,(float*)u_host.z,"w",NX,NY,2*NZ,RANK,SIZE),"read checkpoint w");
     unsigned int count=0;
@@ -147,12 +151,14 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
     *counter=(int)count;
     
     if(RANK==0){
-    printf("\nRestarting simulation at (time,step)=(%.17g,%d)",*time_elapsed,*counter);
+    printf("\nRestarting simulation at (time,step)=(%.17g,%d)%s",*time_elapsed,*counter,
+           reduced ? " from reduced approximate state" : "");
     }
   
     cudaCheck(cudaMemcpy(u.x,u_host.x, size, cudaMemcpyHostToDevice),"checkpoint u copy");
     cudaCheck(cudaMemcpy(u.y,u_host.y, size, cudaMemcpyHostToDevice),"MemInfo1_A");
     cudaCheck(cudaMemcpy(u.z,u_host.z, size, cudaMemcpyHostToDevice),"MemInfo1_A");
+    if(reduced) recovertFourier(u);
     
     free(u_host.x);
     free(u_host.y);
@@ -164,7 +170,7 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
   
 
 
-static void write_checkpoint(vectorField u,int counter,double time_elapsed,const char* folder){
+static void write_checkpoint(vectorField u,int counter,double time_elapsed,const char* folder,bool reduced){
 
     vectorField u_host;
 
@@ -183,7 +189,7 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
    char filenumber[256];
    const size_t folder_length=strlen(folder);
    const char *separator=(folder_length && folder[folder_length-1]!='/' && folder[folder_length-1]!='\\') ? "/" : "";
-   sprintf(filenumber,"checkpoint.%08d.h5",counter);
+   sprintf(filenumber,reduced ? "checkpoint.%08d.reduced.h5" : "checkpoint.%08d.h5",counter);
    if(snprintf(filename,sizeof(filename),"%s%s%s",folder,separator,filenumber)>=(int)sizeof(filename)) {
      fprintf(stderr,"Checkpoint output path is too long\n");
      MPI_Abort(MPI_COMM_WORLD,1); abort();
@@ -207,7 +213,10 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
    
    
    double nu=1.0/REYNOLDS;
-   mpiCheck(wrte_parallel_float_all(temporary,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write checkpoint");
+   if(reduced)
+     mpiCheck(wrte_parallel_float_reduced(temporary,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write reduced checkpoint");
+   else
+     mpiCheck(wrte_parallel_float_all(temporary,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write checkpoint");
    if(RANK==0 && rename(temporary,filename)!=0) {
      fprintf(stderr,"Cannot finalize checkpoint '%s': %s\n",filename,strerror(errno));
      MPI_Abort(MPI_COMM_WORLD,1); abort();
@@ -425,7 +434,7 @@ timer = MPI_Wtime()-timer;
 
 	//Write restart state after completed RK3 steps.
     if (config->checkpoints_every > 0 && counter % config->checkpoints_every == 0) {
-        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory);
+        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
         last_checkpoint_step = counter;
     }
 
@@ -433,7 +442,7 @@ timer = MPI_Wtime()-timer;
 	}
 
     if (config->checkpoints_write_final && last_checkpoint_step != counter)
-        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory);
+        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
 
 	
   double total_timer=MPI_Wtime()-start_timer;

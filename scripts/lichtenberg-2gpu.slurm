@@ -5,7 +5,8 @@
 #SBATCH --ntasks=2
 #SBATCH --cpus-per-task=1
 #SBATCH --gres=gpu:v100:2
-#SBATCH --mem-per-cpu=4G
+# N=512 setup keeps full host-side velocity buffers in both MPI ranks.
+#SBATCH --mem-per-cpu=32G
 #SBATCH --time=00:30:00
 #SBATCH --job-name=hit
 #SBATCH --output=slurm-%j.log
