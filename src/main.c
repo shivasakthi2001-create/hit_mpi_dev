@@ -21,31 +21,30 @@ int main(int argc, char *argv[])
 
 	//MPI initialize
 	MPI_Init(NULL,NULL);
+	if(initialize_compute_communicator(MPI_COMM_WORLD)!=MPI_SUCCESS)
+	  MPI_Abort(MPI_COMM_WORLD,1);
 	H5open();
-		
-	MPI_Comm_size(MPI_COMM_WORLD, &SIZE);
- 	MPI_Comm_rank(MPI_COMM_WORLD, &RANK);
+
+	MPI_Comm_size(COMPUTE_COMM, &SIZE);
+	MPI_Comm_rank(COMPUTE_COMM, &RANK);
 
 	//ERROR
 	if(NX%SIZE!=0 || NY%SIZE!=0){
-	printf("\nError: no se puede partir dominio\n");
-	exit(1);
-	}	
+	  printf("\nError: no se puede partir dominio\n");
+	  MPI_Abort(MPI_COMM_WORLD,1);
+	}
 
 	//Set sizes and positions
 	NXSIZE=NX/SIZE;
 	NYSIZE=NY/SIZE;
 	IGLOBAL=NXSIZE*RANK;
-	
-	//printf("\n(RANK,IGLOBAL)=(%d,%d)\n",RANK,IGLOBAL);
-	
-	// CUDA setup follows configuration validation inside starSimulation().
-	
 
-	//start
+	// CUDA setup follows configuration validation inside starSimulation().
 	starSimulation();
 	
 	H5close();
+	if(finalize_compute_communicator()!=MPI_SUCCESS)
+	  MPI_Abort(MPI_COMM_WORLD,1);
 	MPI_Finalize();
 
 return 0;

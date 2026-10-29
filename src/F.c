@@ -111,7 +111,7 @@ START_RANGE("REDUCE",4)
             double local[7], global[7];
             for (int c=0; c<7; ++c) local[c]=umax[3+c];
             mpiCheck(MPI_Allreduce(local, global, 7, MPI_DOUBLE, MPI_MAX,
-                                  MPI_COMM_WORLD), "statistics velocity extrema");
+                                  COMPUTE_COMM), "statistics velocity extrema");
             *max_speed=global[0];
             for (int c=0; c<3; ++c) {
                 if (minimum) minimum[c]=-global[1+c];

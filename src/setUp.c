@@ -38,15 +38,15 @@ void setUp(void){
    MPI_Comm nodeComm;
    int n, namelen, color, nprocs, local_procs;
    size_t bytes;
-   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-   MPI_Comm_size(MPI_COMM_WORLD, &nprocs);
+   MPI_Comm_rank(COMPUTE_COMM, &rank);
+   MPI_Comm_size(COMPUTE_COMM, &nprocs);
    MPI_Get_processor_name(host_name,&namelen);
    bytes = nprocs * sizeof(char[MPI_MAX_PROCESSOR_NAME]);
    host_names = (char (*)[MPI_MAX_PROCESSOR_NAME]) malloc(bytes);
    strcpy(host_names[rank], host_name);
    for (n=0; n<nprocs; n++)
    {
-      MPI_Bcast(&(host_names[n]),MPI_MAX_PROCESSOR_NAME, MPI_CHAR, n, MPI_COMM_WORLD);
+      MPI_Bcast(&(host_names[n]),MPI_MAX_PROCESSOR_NAME, MPI_CHAR, n, COMPUTE_COMM);
    }
    qsort(host_names, nprocs,  sizeof(char[MPI_MAX_PROCESSOR_NAME]), stringCmp);
    color = 0;
@@ -55,7 +55,7 @@ void setUp(void){
       if(n>0&&strcmp(host_names[n-1], host_names[n])) color++;
       if(strcmp(host_name, host_names[n]) == 0) break;
    }
-   MPI_Comm_split(MPI_COMM_WORLD, color, 0, &nodeComm);
+   MPI_Comm_split(COMPUTE_COMM, color, 0, &nodeComm);
    MPI_Comm_rank(nodeComm, &local_rank);
    MPI_Comm_size(nodeComm, &local_procs);
    free(host_names);
@@ -72,7 +72,7 @@ void setUp(void){
 	*(deviceProp.maxThreadsDim+2),*(deviceProp.maxGridSize),*(deviceProp.maxGridSize+1),*(deviceProp.maxGridSize+2));
    fflush(stdout);
    SMCOUNT = deviceProp.multiProcessorCount;
-   MPI_Barrier(MPI_COMM_WORLD);
+   MPI_Barrier(COMPUTE_COMM);
    if(rank==0){
      printf("\n# Running on '%s'\n", deviceProp.name);
      printf("# SMs = %d\n", deviceProp.multiProcessorCount);
@@ -430,7 +430,7 @@ void starSimulation(void){
 		counter=RK3step(u,&time,counter,&case_config);
 
 	double final_io_start=hit_timing_active() ? hit_timing_now() : 0.0;
-	int mpierr = MPI_Barrier(MPI_COMM_WORLD);
+	int mpierr = MPI_Barrier(COMPUTE_COMM);
 
 	if (RANK == 0){ printf("RK iterations finished.\n");}
 
@@ -448,7 +448,7 @@ void starSimulation(void){
             printf("Writing %s final field: %s\n",case_config.write_reduced ? "reduced approximate" : "combined",case_config.write_file);
             ensure_output_parent(case_config.write_file);
           }
-          mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create combined final output directory");
+          mpiCheck(MPI_Barrier(COMPUTE_COMM),"create combined final output directory");
           const double nu=1.0/REYNOLDS;
           if(case_config.write_reduced)
             mpiCheck(wrte_parallel_float_reduced((char *)case_config.write_file,u_host,time,nu,(unsigned int)counter,
@@ -467,7 +467,7 @@ void starSimulation(void){
 	          ensure_output_parent(case_config.writeV);
 	          ensure_output_parent(case_config.writeW);
 	        }
-	        mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create final output directories");
+	        mpiCheck(MPI_Barrier(COMPUTE_COMM),"create final output directories");
         mpiCheck(wrte_parallel_float(case_config.writeU,(float*)u_host.x,NX,NY,2*NZ,RANK,SIZE),"write");
         mpiCheck(wrte_parallel_float(case_config.writeV,(float*)u_host.y,NX,NY,2*NZ,RANK,SIZE),"write");
         mpiCheck(wrte_parallel_float(case_config.writeW,(float*)u_host.z,NX,NY,2*NZ,RANK,SIZE),"write");
@@ -479,8 +479,8 @@ void starSimulation(void){
 	  cudaCheck(cudaDeviceSynchronize(),"finish timing window");
 	  hit_timing_finish();
 	  if(RANK==0) ensure_output_parent(case_config.timing_file);
-	  mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create timing output directory");
-	  hit_timing_write_csv(case_config.timing_file,RANK,MPI_COMM_WORLD);
+	  mpiCheck(MPI_Barrier(COMPUTE_COMM),"create timing output directory");
+	  hit_timing_write_csv(case_config.timing_file,RANK,COMPUTE_COMM);
 	}
 
 	if (RANK == 0){ printf("Nothing important left to do.\n");}

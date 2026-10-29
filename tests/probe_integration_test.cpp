@@ -20,7 +20,8 @@ static void read(hid_t file,const char *name,hid_t type,void *data) {
     require(d>=0 && H5Dread(d,type,H5S_ALL,H5S_ALL,H5P_DEFAULT,data)>=0,"HDF5 read failed"); H5Dclose(d);
 }
 int main(int argc,char **argv) {
-    MPI_Init(&argc,&argv); MPI_Comm_rank(MPI_COMM_WORLD,&RANK); MPI_Comm_size(MPI_COMM_WORLD,&SIZE);
+    MPI_Init(&argc,&argv); require(initialize_compute_communicator(MPI_COMM_WORLD)==MPI_SUCCESS,"compute communicator initialization");
+    MPI_Comm_rank(COMPUTE_COMM,&RANK); MPI_Comm_size(COMPUTE_COMM,&SIZE);
     require(argc==2,"usage: probe_integration_test new-file.h5");
     require(N%SIZE==0,"grid must divide MPI size");
     NXSIZE=NYSIZE=N/SIZE; IGLOBAL=RANK*NXSIZE; H5open(); setUp();
@@ -183,14 +184,14 @@ int main(int argc,char **argv) {
                         local_maximum=fmax(local_maximum,sqrt(speed2));
                     }
                     double reference_min[3], reference_max[3];
-                    MPI_Allreduce(lo,reference_min,3,MPI_DOUBLE,MPI_MIN,MPI_COMM_WORLD);
-                    MPI_Allreduce(hi,reference_max,3,MPI_DOUBLE,MPI_MAX,MPI_COMM_WORLD);
+                    MPI_Allreduce(lo,reference_min,3,MPI_DOUBLE,MPI_MIN,COMPUTE_COMM);
+                    MPI_Allreduce(hi,reference_max,3,MPI_DOUBLE,MPI_MAX,COMPUTE_COMM);
                     for(int c=0;c<3;++c) {
                         require(fabs(measured_min[c]-reference_min[c])<2.e-6,"F/Fdt signed minimum");
                         require(fabs(measured_max[c]-reference_max[c])<2.e-6,"F/Fdt signed maximum");
                     }
                     double reference_maximum=0.0;
-                    MPI_Allreduce(&local_maximum,&reference_maximum,1,MPI_DOUBLE,MPI_MAX,MPI_COMM_WORLD);
+                    MPI_Allreduce(&local_maximum,&reference_maximum,1,MPI_DOUBLE,MPI_MAX,COMPUTE_COMM);
                     require(fabs(measured_maximum-reference_maximum)<2.e-6*fmax(1.0,reference_maximum),"F/Fdt maximum speed disagrees with physical grid");
                 } else {
                     require(dt==sampled_dt,"diagnostics changed dt");
@@ -264,5 +265,5 @@ int main(int argc,char **argv) {
         H5Fclose(file);
         printf("Probe FFT/F/Fdt/HDF5 append integration passed (%d ranks), max error %.3g. RHS, dt and velocity unchanged.\n",SIZE,error);
     }
-    MPI_Barrier(MPI_COMM_WORLD); H5close(); MPI_Finalize();
+    MPI_Barrier(COMPUTE_COMM); H5close(); require(finalize_compute_communicator()==MPI_SUCCESS,"compute communicator finalization"); MPI_Finalize();
 }

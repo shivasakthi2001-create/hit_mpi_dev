@@ -137,9 +137,9 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
     unsigned int count=0;
     double nu=0.0;
     mpiCheck(read_parallel_float_variables((char *)filename,time_elapsed,&nu,&count,NX,NY,NZ,RANK,SIZE),"read checkpoint metadata");
-    mpiCheck(MPI_Bcast(time_elapsed,1,MPI_DOUBLE,0,MPI_COMM_WORLD),"checkpoint time");
-    mpiCheck(MPI_Bcast(&nu,1,MPI_DOUBLE,0,MPI_COMM_WORLD),"checkpoint viscosity");
-    mpiCheck(MPI_Bcast(&count,1,MPI_UNSIGNED,0,MPI_COMM_WORLD),"checkpoint step");
+    mpiCheck(MPI_Bcast(time_elapsed,1,MPI_DOUBLE,0,COMPUTE_COMM),"checkpoint time");
+    mpiCheck(MPI_Bcast(&nu,1,MPI_DOUBLE,0,COMPUTE_COMM),"checkpoint viscosity");
+    mpiCheck(MPI_Bcast(&count,1,MPI_UNSIGNED,0,COMPUTE_COMM),"checkpoint step");
     const double expected_nu=1.0/REYNOLDS;
     if(!isfinite(*time_elapsed) || *time_elapsed<0.0 || count>(unsigned int)INT_MAX ||
        !isfinite(nu) || nu!=expected_nu) {
@@ -206,7 +206,7 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
        MPI_Abort(MPI_COMM_WORLD,1); abort();
      }
    }
-   mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create checkpoint output directory");
+   mpiCheck(MPI_Barrier(COMPUTE_COMM),"create checkpoint output directory");
    if(RANK==0){
     printf("\nWriting checkpoint: %s", filename);
    }
@@ -221,7 +221,7 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
      fprintf(stderr,"Cannot finalize checkpoint '%s': %s\n",filename,strerror(errno));
      MPI_Abort(MPI_COMM_WORLD,1); abort();
    }
-   mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"finalize checkpoint");
+   mpiCheck(MPI_Barrier(COMPUTE_COMM),"finalize checkpoint");
    
    /*
    char filename_U[128];
@@ -316,7 +316,7 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
 	while(counter_in < config->max_steps && time_elapsed < config->time){
 	  if(counter_in==HIT_TIMING_WARMUP_STEPS && !hit_timing_started()) {
 	    cudaCheck(cudaDeviceSynchronize(),"start timing window");
-	    mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"start timing window");
+	    mpiCheck(MPI_Barrier(COMPUTE_COMM),"start timing window");
 	    hit_timing_begin();
 	  }
 	  const double step_timer=hit_timing_active() ? hit_timing_now() : 0.0;

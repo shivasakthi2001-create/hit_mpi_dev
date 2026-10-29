@@ -1,4 +1,5 @@
 #include <mpi.h>
+#include "mpi_context.h"
 #include "timing.h"
 
 #include <cuda.h>

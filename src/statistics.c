@@ -80,7 +80,7 @@ void collect_spectral_statistics(vectorField u, flow_statistics *stats, bool bud
     // directly, avoiding subtraction of nearly equal large second moments.
     CHECK_CUDART(cudaDeviceSynchronize());
     statistics_spectral_kernel(u, local, budget, kf);
-    mpiCheck(MPI_Allreduce(local, global, 9, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD),
+    mpiCheck(MPI_Allreduce(local, global, 9, MPI_DOUBLE, MPI_SUM, COMPUTE_COMM),
              "statistics sums");
     for (int c = 0; c < 3; ++c) {
         stats->mean[c] = global[c];
@@ -103,7 +103,7 @@ void collect_physical_statistics(vectorField physical, double *max_speed, double
     local[0]=statistics_max_speed_kernel(physical,lo,hi);
     for(int c=0;c<3;++c) {local[1+c]=-lo[c]; local[4+c]=hi[c];}
     mpiCheck(MPI_Allreduce(local, global, 7, MPI_DOUBLE, MPI_MAX,
-                          MPI_COMM_WORLD), "statistics velocity extrema");
+                          COMPUTE_COMM), "statistics velocity extrema");
     *max_speed=global[0];
     for(int c=0;c<3;++c) {
         if(minimum) minimum[c]=-global[1+c];
@@ -174,7 +174,7 @@ void write_energy_spectrum(FILE *file, vectorField u, long long step, double tim
     CHECK_CUDART(cudaDeviceSynchronize());
     energy_spectrum_kernel(u, local.data(), bins, components);
     mpiCheck(MPI_Reduce(local.data(), global.data(), count, MPI_DOUBLE, MPI_SUM, 0,
-                        MPI_COMM_WORLD), "energy spectrum shells");
+                        COMPUTE_COMM), "energy spectrum shells");
     if (RANK != 0) return;
     for (int shell = 0; shell < bins; ++shell) {
         int result;

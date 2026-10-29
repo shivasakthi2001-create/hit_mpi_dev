@@ -189,7 +189,7 @@ void sample_probes(vectorField physical,const float *shift,probe_recorder *r) {
     sample_probes_kernel(physical,r->positions_device,HIT_PROBE_COUNT,shift,r->order,r->partial_device);
     cudaCheck(cudaMemcpyAsync(r->local.data(),r->partial_device,sizeof(double)*3*HIT_PROBE_COUNT,cudaMemcpyDeviceToHost,compute_stream),"probe samples copy");
     cudaCheck(cudaStreamSynchronize(compute_stream),"probe samples completion");
-    mpiCheck(MPI_Reduce(r->local.data(),r->global.data(),3*HIT_PROBE_COUNT,MPI_DOUBLE,MPI_SUM,0,MPI_COMM_WORLD),"probe stencil reduction");
+    mpiCheck(MPI_Reduce(r->local.data(),r->global.data(),3*HIT_PROBE_COUNT,MPI_DOUBLE,MPI_SUM,0,COMPUTE_COMM),"probe stencil reduction");
     for(int c=0;c<3;++c) r->shift[c]=shift[c];
     r->pending=true;
 }

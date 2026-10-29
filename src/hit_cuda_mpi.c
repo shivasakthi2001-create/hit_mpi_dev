@@ -90,7 +90,7 @@ void transposeXYZ2YZX(float2* u1,int Nx,int Ny,int Nz,int rank,int sizeMpi){
 	
 	MPIErr = MPI_Alltoall(aux_host1,Nz*myNx*myNy,MPI_DOUBLE,
 			      aux_host2,Nz*myNx*myNy,MPI_DOUBLE,
-			      MPI_COMM_WORLD);
+			      COMPUTE_COMM);
 
 	mpiCheck(MPIErr,"transpoze");
 
@@ -126,7 +126,7 @@ void transposeYZX2XYZ(float2* u1,int Nx,int Ny,int Nz,int rank,int sizeMpi){
  	/* Communications */
  	MPIErr = MPI_Alltoall(aux_host1,Nz*myNx*myNy,MPI_DOUBLE,
 			      aux_host2,Nz*myNx*myNy,MPI_DOUBLE,
-			      MPI_COMM_WORLD);
+			      COMPUTE_COMM);
 	
 	mpiCheck(MPIErr,"transpoze");	
 

@@ -38,7 +38,7 @@ int chxyz2yzx(double *x, double *y, int Nx, int Ny, int Nz,
   
   MPIErr = MPI_Alltoall(y,Nz*myNx*myNy,MPI_DOUBLE,
 			x,Nz*myNx*myNy,MPI_DOUBLE,
-			MPI_COMM_WORLD);
+			COMPUTE_COMM);
 
   /* Final step for forward. Transpose in memory */
 
@@ -111,7 +111,7 @@ int chyzx2xyz(double *y, double *x, int Nx, int Ny, int Nz,
   /* Communications */
   MPIErr = MPI_Alltoall(x,Nz*myNx*myNy,MPI_DOUBLE,
 			y,Nz*myNx*myNy,MPI_DOUBLE,
-			MPI_COMM_WORLD);
+			COMPUTE_COMM);
 
 
   /* Fourth and final transpose */
@@ -168,7 +168,7 @@ int create_parallel_float(float *x, int NX, int NY, int NZ,
     }
     else{
       if (i/myNX == rank){
-        MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD,
+        MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM,
                           MPI_STATUS_IGNORE);
         for (j=0; j<NY; j++){
           for (k=0; k<NZ; k++){
@@ -178,10 +178,10 @@ int create_parallel_float(float *x, int NX, int NY, int NZ,
       }
 
       else if (rank == 0){
-        MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD);
+        MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
 
   free(aux);
@@ -241,11 +241,11 @@ int wrte_parallel_double(char *filename, double *x, int Nx, int Ny, int Nz,
 	    aux[j*Nz + k] = x[(i%myNx)*Ny*Nz + j*Nz + k];
 	  }
 	}
-	MPIErr = MPI_Send(aux,Ny*Nz,MPI_DOUBLE,0,11,MPI_COMM_WORLD); 
+	MPIErr = MPI_Send(aux,Ny*Nz,MPI_DOUBLE,0,11,COMPUTE_COMM);
       }
       
       else if (rank == 0){
-	MPIErr = MPI_Recv(aux,Ny*Nz,MPI_DOUBLE,i/myNx,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,Ny*Nz,MPI_DOUBLE,i/myNx,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE);
 	mspaceid = H5Screate_simple(3,sizem,sizem);
 	start[0] = 0;
@@ -259,7 +259,7 @@ int wrte_parallel_double(char *filename, double *x, int Nx, int Ny, int Nz,
 	H5Err = H5Sclose(mspaceid);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
   
   
@@ -318,7 +318,7 @@ int read_parallel_double(char *filename, double *x, int Nx, int Ny, int Nz,
     }
     else{
       if (i/myNx == rank){
-	MPIErr = MPI_Recv(aux,Ny*Nz,MPI_DOUBLE,0,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,Ny*Nz,MPI_DOUBLE,0,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE); 
 	for (j=0; j<Ny; j++){
 	  for (k=0; k<Nz; k++){
@@ -338,10 +338,10 @@ int read_parallel_double(char *filename, double *x, int Nx, int Ny, int Nz,
 	H5Err = H5Dread(dsetid,H5T_NATIVE_DOUBLE,mspaceid,dspaceid,
 			H5P_DEFAULT,aux);
 	H5Err = H5Sclose(mspaceid);
-	MPIErr = MPI_Send(aux,Ny*Nz,MPI_DOUBLE,i/myNx,11,MPI_COMM_WORLD);
+	MPIErr = MPI_Send(aux,Ny*Nz,MPI_DOUBLE,i/myNx,11,COMPUTE_COMM);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
   
   
@@ -406,11 +406,11 @@ int wrte_parallel_float(char *filename, float *x, int NX, int NY, int NZ,
 	    aux[j*NZ + k] = x[(i%myNX)*NY*NZ + j*NZ + k];
 	  }
 	}
-	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD); 
+	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM);
       }
       
       else if (rank == 0){
-	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE);
 	mspaceid = H5Screate_simple(3,sizem,sizem);
 	start[0] = 0;
@@ -424,7 +424,7 @@ int wrte_parallel_float(char *filename, float *x, int NX, int NY, int NZ,
 	H5Err = H5Sclose(mspaceid);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
   
   
@@ -484,7 +484,7 @@ int read_parallel_float(char *filename, float *x, int NX, int NY, int NZ,
     }
     else{
       if (i/myNX == rank){
-	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE); 
 	for (j=0; j<NY; j++){
 	  for (k=0; k<NZ; k++){
@@ -504,10 +504,10 @@ int read_parallel_float(char *filename, float *x, int NX, int NY, int NZ,
 	H5Err = H5Dread(dsetid,H5T_NATIVE_FLOAT,mspaceid,dspaceid,
 			H5P_DEFAULT,aux);
 	H5Err = H5Sclose(mspaceid);
-	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD);
+	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
   
   
@@ -579,9 +579,9 @@ void reduceMAX(float* u1,float* u2,float* u3){
 	float* uy=(float*)malloc(sizeof(float));
 	float* uz=(float*)malloc(sizeof(float));
 
-	mpiCheck(MPI_Allreduce(u1,ux,1,MPI_FLOAT,MPI_MAX,MPI_COMM_WORLD),"caca");
-	mpiCheck(MPI_Allreduce(u2,uy,1,MPI_FLOAT,MPI_MAX,MPI_COMM_WORLD),"caca");
-	mpiCheck(MPI_Allreduce(u3,uz,1,MPI_FLOAT,MPI_MAX,MPI_COMM_WORLD),"caca");
+	mpiCheck(MPI_Allreduce(u1,ux,1,MPI_FLOAT,MPI_MAX,COMPUTE_COMM),"caca");
+	mpiCheck(MPI_Allreduce(u2,uy,1,MPI_FLOAT,MPI_MAX,COMPUTE_COMM),"caca");
+	mpiCheck(MPI_Allreduce(u3,uz,1,MPI_FLOAT,MPI_MAX,COMPUTE_COMM),"caca");
 
 	*u1=*ux;
 	*u2=*uy;
@@ -598,7 +598,7 @@ void reduceMAX(float* u1,float* u2,float* u3){
 
 void reduceSUM(float* sum,float* sum_all){
 
-	mpiCheck(MPI_Allreduce(sum,sum_all,1,MPI_FLOAT,MPI_SUM,MPI_COMM_WORLD),"caca");
+	mpiCheck(MPI_Allreduce(sum,sum_all,1,MPI_FLOAT,MPI_SUM,COMPUTE_COMM),"caca");
 	return;
 
 }
@@ -669,11 +669,11 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
 	    aux[j*NZ + k] = x[(i%myNX)*NY*NZ + j*NZ + k];
 	  }
 	}
-	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD); 
+	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM);
       }
       
       else if (rank == 0){
-	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE);
 	mspaceid = H5Screate_simple(3,sizem,sizem);
 	start[0] = 0;
@@ -687,7 +687,7 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
 	H5Err = H5Sclose(mspaceid);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
   
   //Write W
@@ -728,11 +728,11 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
 	    aux[j*NZ + k] = x[(i%myNX)*NY*NZ + j*NZ + k];
 	  }
 	}
-	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD); 
+	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM);
       }
       
       else if (rank == 0){
-	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE);
 	mspaceid = H5Screate_simple(3,sizem,sizem);
 	start[0] = 0;
@@ -746,7 +746,7 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
 	H5Err = H5Sclose(mspaceid);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
 
   //Write U
@@ -762,7 +762,7 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
                          H5P_DEFAULT,H5P_DEFAULT,H5P_DEFAULT);
       H5Err=H5Dwrite(dsetid_u,H5T_NATIVE_FLOAT,H5S_ALL,H5S_ALL,H5P_DEFAULT,x);
     }
-    MPIErr=MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr=MPI_Barrier(COMPUTE_COMM);
   } else {
     if (rank == 0){
       dsetid_u = H5Dcreate(fileid, "u", H5T_NATIVE_FLOAT, dspaceid,
@@ -776,11 +776,11 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
           aux[j*NZ + k] = x[(i%myNX)*NY*NZ + j*NZ + k];
         }
       }
-      if (rank != 0) MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD);
+      if (rank != 0) MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM);
       }
       if (rank == 0){
         if (i/myNX != 0)
-          MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD,MPI_STATUS_IGNORE);
+          MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM,MPI_STATUS_IGNORE);
         mspaceid = H5Screate_simple(3,sizem,sizem);
         start[0] = 0;
         H5Err = H5Sselect_hyperslab(mspaceid,H5S_SELECT_SET,start,stride,count,sizem);
@@ -789,7 +789,7 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
         H5Err = H5Dwrite(dsetid_u,H5T_NATIVE_FLOAT,mspaceid,dspaceid,H5P_DEFAULT,aux);
         H5Err = H5Sclose(mspaceid);
       }
-      MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+      MPIErr = MPI_Barrier(COMPUTE_COMM);
     }
   }
 
@@ -898,7 +898,7 @@ int read_parallel_float_dataset(char *filename, float *x,const char* dataset, in
                  actual[0]!=(hsize_t)NX || actual[1]!=(hsize_t)NY || actual[2]!=(hsize_t)NZ))
       valid=0;
   }
-  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
+  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,COMPUTE_COMM);
   if(!valid) {
     if(rank==0) {
       fprintf(stderr,"Velocity dataset '%s' in '%s' is missing or does not have shape %dx%dx%d\n",
@@ -932,7 +932,7 @@ int read_parallel_float_dataset(char *filename, float *x,const char* dataset, in
     }
     else{
       if (i/myNX == rank){
-	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,0,11,MPI_COMM_WORLD,
+	MPIErr = MPI_Recv(aux,NY*NZ,MPI_FLOAT,0,11,COMPUTE_COMM,
 			  MPI_STATUS_IGNORE); 
 	for (j=0; j<NY; j++){
 	  for (k=0; k<NZ; k++){
@@ -952,10 +952,10 @@ int read_parallel_float_dataset(char *filename, float *x,const char* dataset, in
 	H5Err = H5Dread(dsetid,H5T_NATIVE_FLOAT,mspaceid,dspaceid,
 			H5P_DEFAULT,aux);
 	H5Err = H5Sclose(mspaceid);
-	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,i/myNX,11,MPI_COMM_WORLD);
+	MPIErr = MPI_Send(aux,NY*NZ,MPI_FLOAT,i/myNX,11,COMPUTE_COMM);
       }
     }
-    MPIErr = MPI_Barrier(MPI_COMM_WORLD);
+    MPIErr = MPI_Barrier(COMPUTE_COMM);
   }
   
   
@@ -996,7 +996,7 @@ int read_parallel_float_plane(char *filename, float *x,const char* dataset, int 
     if(fileid>=0) H5Fclose(fileid);
   }
 
-  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
+  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,COMPUTE_COMM);
   if(!valid) {
     if(rank==0) fprintf(stderr,"Reduced velocity dataset '%s' in '%s' is missing or does not have shape %dx%d\n",
                         dataset,filename,NY,NZ);
@@ -1020,8 +1020,8 @@ int velocity_file_is_reduced(const char *filename, int rank){
       H5Fclose(file);
     }
   }
-  MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
-  MPI_Bcast(&reduced,1,MPI_INT,0,MPI_COMM_WORLD);
+  MPI_Bcast(&valid,1,MPI_INT,0,COMPUTE_COMM);
+  MPI_Bcast(&reduced,1,MPI_INT,0,COMPUTE_COMM);
   if(!valid) {
     if(rank==0) fprintf(stderr,"Velocity file '%s' contains neither a full u dataset nor a reduced u_kx0 dataset\n",filename);
     MPI_Abort(MPI_COMM_WORLD,1); abort();
@@ -1064,7 +1064,7 @@ int read_parallel_float_variables(char *filename, double* time,double* nu,unsign
     if(fileid>=0) H5Fclose(fileid);
   }
 
-  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,MPI_COMM_WORLD);
+  MPIErr=MPI_Bcast(&valid,1,MPI_INT,0,COMPUTE_COMM);
   if(!valid) {
     if(rank==0) fprintf(stderr,"Checkpoint metadata in '%s' is missing or unreadable\n",filename);
     MPI_Abort(MPI_COMM_WORLD,1); abort();

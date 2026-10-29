@@ -31,7 +31,7 @@ void genDelta(float* Delta)
 	Delta[i]=(float)randomNumberGen(10000);
 	Delta[i]=Delta[i]/(10001.0f);}
 
-	MPI_Bcast(Delta,3,MPI_FLOAT,0,MPI_COMM_WORLD);
+	MPI_Bcast(Delta,3,MPI_FLOAT,0,COMPUTE_COMM);
 
 
 	return;
