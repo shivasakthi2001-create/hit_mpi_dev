@@ -112,6 +112,7 @@ static void transposeBackward(float2* buffer_1){
 
 void fftForward(float2* buffer_1)
 {
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
 
 
 	//NX transformadas en 2D 	
@@ -143,12 +144,14 @@ void fftForward(float2* buffer_1)
 	transposeBackward(buffer_1);
 		
 
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 	return;
 }
 
 
 void fftBackward(float2* buffer_1)
 {
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
 
 	//Transpose
 
@@ -175,6 +178,7 @@ void fftBackward(float2* buffer_1)
 	}
 
 
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 	return;	
 
 }

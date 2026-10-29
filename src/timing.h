@@ -1,0 +1,66 @@
+#ifndef HIT_TIMING_H
+#define HIT_TIMING_H
+
+#include <mpi.h>
+#include <stddef.h>
+
+enum hit_timing_region {
+  HIT_TIMER_RUN_TOTAL = 0,
+  HIT_TIMER_RK_STEP,
+  HIT_TIMER_FORCING_DEALIAS,
+  HIT_TIMER_DIAGNOSTICS,
+  HIT_TIMER_RHS_TOTAL,
+  HIT_TIMER_RK_UPDATE,
+  HIT_TIMER_PROJECTION,
+  HIT_TIMER_FFT_TOTAL,
+  HIT_TIMER_MPI_COLLECTIVE,
+  HIT_TIMER_MPI_POINT_TO_POINT,
+  HIT_TIMER_MPI_WAIT,
+  HIT_TIMER_CHECKPOINT_IO,
+  HIT_TIMER_FINAL_IO,
+#ifdef HIT_ENABLE_GPU_TIMING
+  HIT_TIMER_GPU_FORCING_STREAM,
+  HIT_TIMER_GPU_RHS_STREAM,
+  HIT_TIMER_GPU_RK_UPDATE,
+  HIT_TIMER_GPU_PROJECTION,
+#endif
+  HIT_TIMER_COUNT
+};
+
+static const int HIT_TIMING_WARMUP_STEPS = 10;
+
+#ifdef HIT_ENABLE_TIMING
+double hit_timing_now(void);
+void hit_timing_begin(void);
+void hit_timing_finish(void);
+int hit_timing_active(void);
+int hit_timing_started(void);
+void hit_timing_add(enum hit_timing_region region, double seconds,
+                    unsigned long long bytes);
+void hit_timing_write_csv(const char *filename, int rank, MPI_Comm communicator);
+#else
+static inline double hit_timing_now(void) { return 0.0; }
+static inline void hit_timing_begin(void) {}
+static inline void hit_timing_finish(void) {}
+static inline int hit_timing_active(void) { return 0; }
+static inline int hit_timing_started(void) { return 0; }
+static inline void hit_timing_add(enum hit_timing_region region, double seconds,
+                                  unsigned long long bytes) {
+  (void)region; (void)seconds; (void)bytes;
+}
+static inline void hit_timing_write_csv(const char *filename, int rank,
+                                        MPI_Comm communicator) {
+  (void)filename; (void)rank; (void)communicator;
+}
+#endif
+
+#ifdef HIT_ENABLE_GPU_TIMING
+#include <cuda_runtime_api.h>
+void hit_gpu_timing_begin(enum hit_timing_region region, cudaStream_t stream);
+void hit_gpu_timing_finish(enum hit_timing_region region, cudaStream_t stream);
+#else
+#define hit_gpu_timing_begin(region, stream) ((void)0)
+#define hit_gpu_timing_finish(region, stream) ((void)0)
+#endif
+
+#endif

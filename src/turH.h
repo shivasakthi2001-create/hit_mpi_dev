@@ -1,4 +1,5 @@
 #include <mpi.h>
+#include "timing.h"
 
 #include <cuda.h>
 #include <cuda_runtime.h>
@@ -137,6 +138,7 @@ typedef struct case_config_t {
   const char *restart_file;
   const char *read_file;
   int write_reduced;
+  const char *timing_file;
 } case_config_t;
 
 #include "probes.h"

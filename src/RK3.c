@@ -314,11 +314,19 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
 
     if(RANK==0) printf("\nRun limits: end time %.17g, maximum %d additional steps\n",config->time,config->max_steps);
 	while(counter_in < config->max_steps && time_elapsed < config->time){
+	  if(counter_in==HIT_TIMING_WARMUP_STEPS && !hit_timing_started()) {
+	    cudaCheck(cudaDeviceSynchronize(),"start timing window");
+	    mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"start timing window");
+	    hit_timing_begin();
+	  }
+	  const double step_timer=hit_timing_active() ? hit_timing_now() : 0.0;
 	  if(counter_in==1) start_timer=MPI_Wtime(); // Exclude the first step from steady-state timing.
 	  double timer=MPI_Wtime();
     const bool sample_statistics = config->stats_every > 0 && counter % config->stats_every == 0;
 START_RANGE("RK3_step",0)
 START_RANGE("frcng_Dealias",1)
+	  const double forcing_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+	  hit_gpu_timing_begin(HIT_TIMER_GPU_FORCING_STREAM,compute_stream);
 	//Calc forcing	
 	  if(config->forcing){
 	    Cf=caclCf(u,AUX,kf,config);
@@ -342,9 +350,13 @@ START_RANGE("frcng_Dealias",1)
 	Delta_1[i]=om*Delta[i];
 	Delta_2[i]=om*(Delta[i]+1.0f/3.0f);
 	Delta_3[i]=om*(Delta[i]+2.0f/3.0f);}
+	hit_gpu_timing_finish(HIT_TIMER_GPU_FORCING_STREAM,compute_stream);
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_FORCING_DEALIAS,hit_timing_now()-forcing_timer,0);
 END_RANGE
 	//First substep	
 START_RANGE("1st_sub",2)
+    double diagnostics_timer=hit_timing_active() ? hit_timing_now() : 0.0;
 START_RANGE("copyVectorField",1)
     const bool sample_budget = config->budget_enabled && counter % config->budget_every == 0;
     if (sample_statistics || sample_budget) collect_spectral_statistics(u, &stats, sample_budget, kf);
@@ -355,10 +367,16 @@ START_RANGE("copyVectorField",1)
 
 	copyVectorField(uw,u);	
 END_RANGE
+    if(hit_timing_active())
+      hit_timing_add(HIT_TIMER_DIAGNOSTICS,hit_timing_now()-diagnostics_timer,0);
+    const double rhs_1=hit_timing_active() ? hit_timing_now() : 0.0;
+    hit_gpu_timing_begin(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
 START_RANGE("F+Dt",6)
 	dt=Fdt(uw,r,Delta_1,Cf,config->CFL,sample_statistics ? &stats.max_speed : NULL,probes,
         sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL);
 END_RANGE
+    hit_gpu_timing_finish(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
+    if(hit_timing_active()) hit_timing_add(HIT_TIMER_RHS_TOTAL,hit_timing_now()-rhs_1,0);
     if (!isfinite(dt) || dt<=0) {
         fprintf(stderr,"RK3 requires a finite positive timestep; got %.9g\n",dt);
         MPI_Abort(MPI_COMM_WORLD,1); abort();
@@ -373,42 +391,88 @@ END_RANGE
         fprintf(stderr,"Remaining simulation time is too small for a float timestep\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+    diagnostics_timer=hit_timing_active() ? hit_timing_now() : 0.0;
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
     write_probes(probes, counter, time_elapsed, dt);
+    if(hit_timing_active())
+      hit_timing_add(HIT_TIMER_DIAGNOSTICS,hit_timing_now()-diagnostics_timer,0);
+    double rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+    hit_gpu_timing_begin(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 START_RANGE("RK1",5)
 	RK3_step_1(u,uw,r,REYNOLDS,dt,Cf,kf,0);
 END_RANGE
+    hit_gpu_timing_finish(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
+    if(hit_timing_active())
+      hit_timing_add(HIT_TIMER_RK_UPDATE,hit_timing_now()-rk_update_timer,0);
+    rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+    hit_gpu_timing_begin(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 START_RANGE("RK2",7)
 	RK3_step_2(u,uw,r,REYNOLDS,dt,Cf,kf,0);
 END_RANGE
+    hit_gpu_timing_finish(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_RK_UPDATE,hit_timing_now()-rk_update_timer,0);
 END_RANGE
 	//Second substep	
 START_RANGE("2nd_sub",3)
+	rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 START_RANGE("RK1",5)
 	RK3_step_1(u,uw,r,REYNOLDS,dt,Cf,kf,1); 
 END_RANGE
+	hit_gpu_timing_finish(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_RK_UPDATE,hit_timing_now()-rk_update_timer,0);
 START_RANGE("F",6)	
+	const double rhs_2=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
 	F(u,r,Delta_2); 
+	hit_gpu_timing_finish(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_RHS_TOTAL,hit_timing_now()-rhs_2,0);
 END_RANGE
 START_RANGE("RK2",7)
+	rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 	RK3_step_2(u,uw,r,REYNOLDS,dt,Cf,kf,1); 
+	hit_gpu_timing_finish(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 END_RANGE
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_RK_UPDATE,hit_timing_now()-rk_update_timer,0);
 END_RANGE	
 	//Third substep
 START_RANGE("3rd_sub",4)
+	rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 START_RANGE("RK1",5)
 	RK3_step_1(u,uw,r,REYNOLDS,dt,Cf,kf,2); 
 END_RANGE
+	hit_gpu_timing_finish(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_RK_UPDATE,hit_timing_now()-rk_update_timer,0);
 START_RANGE("F",6)
+	const double rhs_3=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
 	F(u,r,Delta_3); 
+	hit_gpu_timing_finish(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_RHS_TOTAL,hit_timing_now()-rhs_3,0);
 END_RANGE
 START_RANGE("RK2",7)
+	rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 	RK3_step_2(u,uw,r,REYNOLDS,dt,Cf,kf,2); 
+	hit_gpu_timing_finish(HIT_TIMER_GPU_RK_UPDATE,compute_stream);
 END_RANGE
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_RK_UPDATE,hit_timing_now()-rk_update_timer,0);
 END_RANGE
 START_RANGE("projFourier",5)	
+	const double projection_timer=hit_timing_active() ? hit_timing_now() : 0.0;
+	hit_gpu_timing_begin(HIT_TIMER_GPU_PROJECTION,compute_stream);
 	//Project fourier to ensure continuity
 	projectFourier(u);
+	hit_gpu_timing_finish(HIT_TIMER_GPU_PROJECTION,compute_stream);
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_PROJECTION,hit_timing_now()-projection_timer,0);
 END_RANGE
 START_RANGE("imposeSymetry",5)
 	if(counter%1000==0){	
@@ -420,6 +484,7 @@ END_RANGE
     // requested endpoint rather than taking another step for float roundoff.
     time_elapsed=reaches_end ? config->time : time_elapsed+(double)dt;
 END_RANGE
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_RK_STEP,hit_timing_now()-step_timer,0);
 timer = MPI_Wtime()-timer;
 	if(RANK==0 /*&& counter%10==0*/){
           printf("Timer: %3.4f sec ",timer);
@@ -434,7 +499,10 @@ timer = MPI_Wtime()-timer;
 
 	//Write restart state after completed RK3 steps.
     if (config->checkpoints_every > 0 && counter % config->checkpoints_every == 0) {
+	const double checkpoint_timer=hit_timing_active() ? hit_timing_now() : 0.0;
         write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_CHECKPOINT_IO,hit_timing_now()-checkpoint_timer,0);
         last_checkpoint_step = counter;
     }
 
@@ -442,7 +510,12 @@ timer = MPI_Wtime()-timer;
 	}
 
     if (config->checkpoints_write_final && last_checkpoint_step != counter)
+    {
+        const double checkpoint_timer=hit_timing_active() ? hit_timing_now() : 0.0;
         write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
+        if(hit_timing_active())
+          hit_timing_add(HIT_TIMER_CHECKPOINT_IO,hit_timing_now()-checkpoint_timer,0);
+    }
 
 	
   double total_timer=MPI_Wtime()-start_timer;

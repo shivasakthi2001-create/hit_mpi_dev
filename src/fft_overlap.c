@@ -237,6 +237,7 @@ static void transposeBatched(float2* u_2,const float2* u_1,int Nx,int Ny,int bat
 }
 
 void fftBack1T_A(float2* u1, int stid){
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
         int myNx = NY/SIZE;
         int myNy = NX/SIZE;
         stream_idx = stid;
@@ -339,9 +340,11 @@ getchar();
         cudaEventRecord(events[10+stid],d2h_stream);
 #endif
 //}//pipe_xfer
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 }
 
 void fftBack1T_B(float2* u1, int stid){
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
          int myNx = NY/SIZE;
          int myNy = NX/SIZE;
          int stream_idx = stid;
@@ -486,9 +489,11 @@ END_RANGE_ASYNC
         trans_zxy_to_zyx(aux_dev[stid], u1, compute_stream);
         //cudaMemcpyAsync(u1,aux_dev[stid],size,cudaMemcpyDeviceToDevice, compute_stream);
         cufftCheck(cufftExecC2R(fft2_c2r,u1,(float*)u1),"forward transform");
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 }
 
 void fftBack1T(float2* u1){
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
 
 	//Transpose from [x,y,z] to [x,z,y]
 START_RANGE("transA",5)
@@ -515,9 +520,11 @@ START_RANGE("CUFFT",3)
 	cufftCheck(cufftExecC2R(fft2_c2r,u1,(float*)u1),"forward transform");
 END_RANGE
 
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 }
 
 void fftForw1T_A(float2* u1, int stid){
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
         int myNx = NY/SIZE;
         int myNy = NX/SIZE;
         stream_idx = stid;
@@ -578,11 +585,13 @@ void fftForw1T_A(float2* u1, int stid){
         cudaEventRecord(events[10+stid],d2h_stream);
 #endif
 //}//pipe_xfer
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 
 
 }
 
 void fftForw1T_B(float2* u1, int stid){
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
         int myNx = NY/SIZE;
         int myNy = NX/SIZE;
         stream_idx = stid;
@@ -727,9 +736,11 @@ END_RANGE_ASYNC
         cufftCheck(cufftExecC2C(fft1_c2c,u1,aux_dev[stid],CUFFT_FORWARD),"forward transform");
         //transpose_B(u1,aux_dev[stid]);
         trans_yzx_to_zyx(aux_dev[stid], u1, compute_stream);
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 }
 
 void fftForw1T(float2* u1){
+	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
 
 		//FFT 2D
 START_RANGE("CUFFT",3)	
@@ -754,9 +765,11 @@ END_RANGE
 START_RANGE("transB",5)
 		transpose_B(u1,AUX);
 END_RANGE
+	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 }
 
 void fftBackMultiple(float2* u1,float2* u2,float2* u3,float2* u4,float2* u5,float2* u6){
+		const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
 
 		//Handle buffers
 
@@ -808,12 +821,14 @@ void fftBackMultiple(float2* u1,float2* u2,float2* u3,float2* u4,float2* u5,floa
 		cudaCheck(cudaDeviceSynchronize(),"synchro"); 
 		
 
+		if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 		return;
 
 }
 
 
 void fftForwMultiple(float2* u1,float2* u2,float2* u3){
+		const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
 
 
 		//Handle buffers
@@ -864,6 +879,7 @@ void fftForwMultiple(float2* u1,float2* u2,float2* u3){
 		cudaCheck(cudaDeviceSynchronize(),"synchro"); 
 		
 
+		if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 		return;
 
 

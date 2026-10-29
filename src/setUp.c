@@ -271,6 +271,7 @@ void starSimulation(void){
 	const std::string write_v_path = resolve_output_path(output_root_value, write_v_value);
 	const std::string write_w_path = resolve_output_path(output_root_value, write_w_value);
 	const std::string write_file_path = resolve_output_path(output_root_value, write_file_value);
+	const std::string timing_file_path = resolve_output_path(output_root_value, "performance/timings.csv");
 
 	case_config_t case_config = {
 	  cfl,
@@ -292,6 +293,7 @@ void starSimulation(void){
     case_config.max_steps=max_steps;
     case_config.write_file=write_file_path.c_str();
     case_config.read_file=read_file_value;
+    case_config.timing_file=timing_file_path.c_str();
     case_config.write_reduced=0;
     config_lookup_bool(&config,"application.write.reduced",&case_config.write_reduced);
 
@@ -427,6 +429,7 @@ void starSimulation(void){
 	
 		counter=RK3step(u,&time,counter,&case_config);
 
+	double final_io_start=hit_timing_active() ? hit_timing_now() : 0.0;
 	int mpierr = MPI_Barrier(MPI_COMM_WORLD);
 
 	if (RANK == 0){ printf("RK iterations finished.\n");}
@@ -469,6 +472,16 @@ void starSimulation(void){
         mpiCheck(wrte_parallel_float(case_config.writeV,(float*)u_host.y,NX,NY,2*NZ,RANK,SIZE),"write");
         mpiCheck(wrte_parallel_float(case_config.writeW,(float*)u_host.z,NX,NY,2*NZ,RANK,SIZE),"write");
         }
+
+	if(hit_timing_active())
+	  hit_timing_add(HIT_TIMER_FINAL_IO,hit_timing_now()-final_io_start,0);
+	if(hit_timing_started()) {
+	  cudaCheck(cudaDeviceSynchronize(),"finish timing window");
+	  hit_timing_finish();
+	  if(RANK==0) ensure_output_parent(case_config.timing_file);
+	  mpiCheck(MPI_Barrier(MPI_COMM_WORLD),"create timing output directory");
+	  hit_timing_write_csv(case_config.timing_file,RANK,MPI_COMM_WORLD);
+	}
 
 	if (RANK == 0){ printf("Nothing important left to do.\n");}
 

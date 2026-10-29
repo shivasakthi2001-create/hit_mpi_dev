@@ -50,6 +50,7 @@ set(HIT_CPU_SOURCES
     src/RK3.c
     src/setUp.c
     src/statistics.c
+    src/timing.c
     src/probes.c)
 set(HIT_CUDA_SOURCES
     src/calc_conv_rotor_new.cu
@@ -79,11 +80,22 @@ find_package(HDF5 REQUIRED COMPONENTS C HL)
 add_subdirectory(third_party/libconfig-1.4.9 EXCLUDE_FROM_ALL)
 
 add_executable(hitMPI ${HIT_CPU_SOURCES} ${HIT_CUDA_SOURCES})
+option(HIT_ENABLE_TIMING "Collect low-overhead solver timings" ON)
+option(HIT_ENABLE_GPU_TIMING "Collect CUDA-event timings (adds device synchronization)" OFF)
+if(HIT_ENABLE_GPU_TIMING AND NOT HIT_ENABLE_TIMING)
+    message(FATAL_ERROR "HIT_ENABLE_GPU_TIMING requires HIT_ENABLE_TIMING=ON")
+endif()
 set_source_files_properties(${HIT_CPU_SOURCES} PROPERTIES LANGUAGE CXX)
 target_include_directories(hitMPI PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     ${HDF5_INCLUDE_DIRS})
 target_compile_definitions(hitMPI PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+if(HIT_ENABLE_TIMING)
+    target_compile_definitions(hitMPI PRIVATE HIT_ENABLE_TIMING=1)
+endif()
+if(HIT_ENABLE_GPU_TIMING)
+    target_compile_definitions(hitMPI PRIVATE HIT_ENABLE_GPU_TIMING=1)
+endif()
 target_link_libraries(hitMPI PRIVATE
     MPI::MPI_CXX
     CUDA::cudart
