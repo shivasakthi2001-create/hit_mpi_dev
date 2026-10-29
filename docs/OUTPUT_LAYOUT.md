@@ -170,6 +170,67 @@ checkpoint path from segment 001. Submit it with the same command after changing
 partition, time, and memory directives can be overridden with normal `sbatch`
 options.
 
+### Dedicated checkpoint writer
+
+Set `HIT_IO_RANKS=1` and launch one more MPI task than GPU/compute ranks to put
+the last world rank into a shared I/O communicator. For the two-GPU template:
+
+```sh
+sbatch \
+  --ntasks=3 \
+  --chdir=/work/scratch/$USER/hit512/segment-001 \
+  --export=ALL,HIT_EXECUTABLE=$PWD/build/hitMPI,HIT_IO_RANKS=1 \
+  scripts/lichtenberg-2gpu.slurm
+```
+
+The two compute ranks continue to use the two GPUs. The third rank does not
+initialize CUDA; it receives each checkpoint and writes the single HDF5 file.
+Each compute rank owns one pinned snapshot buffer and at most one checkpoint is
+in flight. When another checkpoint is due, the solver waits for the preceding
+write before reusing that buffer. This bounds memory use and prevents an
+unbounded queue while allowing computation to overlap the current disk write.
+The writer also uses one component-sized receive/write buffer rather than
+holding another complete `u`/`v`/`w` state.
+
+For a topology with local writers assigned to each compute/GPU rank, set the
+number of I/O ranks to a positive multiple of the number of compute ranks. One
+writer per GPU in a two-GPU test therefore uses:
+
+```sh
+sbatch \
+  --ntasks=4 \
+  --chdir=/work/scratch/$USER/hit512/segment-001 \
+  --export=ALL,HIT_EXECUTABLE=$PWD/build/hitMPI,HIT_IO_RANKS=2 \
+  scripts/lichtenberg-2gpu.slurm
+```
+
+World ranks 0 and 1 are compute ranks; ranks 2 and 3 are their respective
+writers. This one-post-rank-per-GPU layout is the recommended checkpoint setup.
+The more general mapping remains available for future postprocessing work. For
+two post ranks per GPU, use six tasks and four I/O ranks:
+
+```sh
+sbatch \
+  --ntasks=6 \
+  --chdir=/work/scratch/$USER/hit512/segment-001 \
+  --export=ALL,HIT_EXECUTABLE=$PWD/build/hitMPI,HIT_IO_RANKS=4 \
+  scripts/lichtenberg-2gpu.slurm
+```
+
+Ranks 2 and 3 then belong to compute rank 0, and ranks 4 and 5 belong to compute
+rank 1. Each compute rank divides its local x slab evenly among its post ranks,
+which receive only their shard. All post ranks use their I/O communicator and
+parallel HDF5 hyperslabs to retain the single-file checkpoint format. The
+number of post ranks per compute rank may not exceed that compute rank's local
+x extent. This mode requires a parallel HDF5 build, as on Lichtenberg and the
+intended Juelich GPU deployment. Rank placement should keep every compute rank
+and its assigned post ranks in the same node/GPU affinity group when the target
+launcher supports it.
+
+Without `HIT_IO_RANKS` (or with it set to `0`), the existing synchronous
+checkpoint path and the original task count are unchanged. Final result output
+is still synchronous; this first split applies only to restart checkpoints.
+
 ## Suggested next iterations
 
 1. Add a launcher that creates a unique case name and archives the exact config,

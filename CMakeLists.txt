@@ -35,6 +35,7 @@ set(HIT_NSS "${_hit_nss_default}" CACHE STRING "Grid resolution (NSS macro)")
 set(HIT_RES "${_hit_res_default}" CACHE STRING "Domain resolution (RES macro)")
 
 set(HIT_CPU_SOURCES
+    src/async_checkpoint.c
     src/calcT.c
     src/check.c
     src/F.c

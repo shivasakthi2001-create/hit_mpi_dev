@@ -1,5 +1,6 @@
 
 #include "turH.h"
+#include "async_checkpoint.h"
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
@@ -500,7 +501,11 @@ timer = MPI_Wtime()-timer;
 	//Write restart state after completed RK3 steps.
     if (config->checkpoints_every > 0 && counter % config->checkpoints_every == 0) {
 	const double checkpoint_timer=hit_timing_active() ? hit_timing_now() : 0.0;
-        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
+	if(async_checkpoint_enabled())
+	  async_checkpoint_submit(u.x,u.y,u.z,counter,time_elapsed,
+	                          config->checkpoint_directory,config->checkpoints_reduced);
+	else
+	  write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
 	if(hit_timing_active())
 	  hit_timing_add(HIT_TIMER_CHECKPOINT_IO,hit_timing_now()-checkpoint_timer,0);
         last_checkpoint_step = counter;
@@ -512,7 +517,11 @@ timer = MPI_Wtime()-timer;
     if (config->checkpoints_write_final && last_checkpoint_step != counter)
     {
         const double checkpoint_timer=hit_timing_active() ? hit_timing_now() : 0.0;
-        write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
+        if(async_checkpoint_enabled())
+          async_checkpoint_submit(u.x,u.y,u.z,counter,time_elapsed,
+                                  config->checkpoint_directory,config->checkpoints_reduced);
+        else
+          write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
         if(hit_timing_active())
           hit_timing_add(HIT_TIMER_CHECKPOINT_IO,hit_timing_now()-checkpoint_timer,0);
     }
