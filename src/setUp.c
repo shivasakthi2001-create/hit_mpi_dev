@@ -1,4 +1,5 @@
 #include "turH.h"
+#include "async_checkpoint.h"
 
 char host_name[MPI_MAX_PROCESSOR_NAME];
 char mybus[16];
@@ -475,6 +476,7 @@ void starSimulation(void){
 
 	if(hit_timing_active())
 	  hit_timing_add(HIT_TIMER_FINAL_IO,hit_timing_now()-final_io_start,0);
+	async_checkpoint_wait_compute();
 	if(hit_timing_started()) {
 	  cudaCheck(cudaDeviceSynchronize(),"finish timing window");
 	  hit_timing_finish();

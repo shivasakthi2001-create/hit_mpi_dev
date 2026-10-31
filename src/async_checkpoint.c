@@ -34,12 +34,22 @@ struct checkpoint_command {
 struct checkpoint_ack {
   int step;
   double write_seconds;
+  double network_seconds;
+  double disk_seconds;
+};
+
+struct checkpoint_metrics {
+  double write_seconds;
+  double network_seconds;
+  double disk_seconds;
 };
 
 float2 *snapshot = NULL;
 size_t snapshot_component_bytes = 0;
 std::vector<MPI_Request> snapshot_requests;
 bool checkpoint_pending = false;
+bool pending_checkpoint_timed = false;
+unsigned long long pending_checkpoint_bytes = 0;
 
 struct x_partition {
   int count;
@@ -71,7 +81,8 @@ void check_hdf5(herr_t result, const char *operation) {
   if (result < 0) fail(operation);
 }
 
-void receive_component(void *buffer, size_t bytes, int source, int component) {
+double receive_component(void *buffer, size_t bytes, int source, int component) {
+  const double start = MPI_Wtime();
   size_t offset = 0;
   while (offset < bytes) {
     const int count = (int)((bytes - offset) < MAX_MPI_CHUNK ?
@@ -82,6 +93,7 @@ void receive_component(void *buffer, size_t bytes, int source, int component) {
       fail("receive checkpoint data");
     offset += (size_t)count;
   }
+  return MPI_Wtime() - start;
 }
 
 void send_component(void *buffer, size_t bytes, int component,
@@ -156,7 +168,9 @@ void write_scalar(hid_t file, const char *name, hid_t type, const void *value) {
   check_hdf5(H5Sclose(space), "close checkpoint scalar space");
 }
 
-void write_checkpoint_serial(const checkpoint_command &command) {
+checkpoint_metrics write_checkpoint_serial(const checkpoint_command &command) {
+  const double start = MPI_Wtime();
+  double network_seconds = 0.0;
   const size_t component_bytes =
       (size_t)command.local_nx * command.ny * command.nz_complex * sizeof(float2);
   std::vector<char> buffer(component_bytes);
@@ -187,7 +201,8 @@ void write_checkpoint_serial(const checkpoint_command &command) {
 
   for (int source = 0; source < command.compute_size; ++source) {
     for (int component = 0; component < 3; ++component) {
-      receive_component(buffer.data(), component_bytes, source, component);
+      network_seconds +=
+          receive_component(buffer.data(), component_bytes, source, component);
       if (component == 0 && command.reduced) {
         if (source == 0)
           check_hdf5(H5Dwrite(reduced_u, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL,
@@ -212,6 +227,12 @@ void write_checkpoint_serial(const checkpoint_command &command) {
   check_hdf5(H5Fclose(file), "close asynchronous checkpoint file");
   if (rename(temporary.c_str(), command.filename) != 0)
     fail("publish asynchronous checkpoint file");
+  checkpoint_metrics result = {};
+  result.write_seconds = MPI_Wtime() - start;
+  result.network_seconds = network_seconds;
+  result.disk_seconds = result.write_seconds - result.network_seconds;
+  if (result.disk_seconds < 0.0) result.disk_seconds = 0.0;
+  return result;
 }
 
 #ifdef H5_HAVE_PARALLEL
@@ -289,7 +310,9 @@ void write_parallel_scalar(hid_t file_id, const char *name, hid_t type,
   check_hdf5(H5Sclose(creation_space), "close parallel scalar creation space");
 }
 
-void write_checkpoint_parallel(const checkpoint_command &command) {
+checkpoint_metrics write_checkpoint_parallel(const checkpoint_command &command) {
+  const double start = MPI_Wtime();
+  double network_seconds = 0.0;
   int io_rank = -1, io_size = 0;
   if (MPI_Comm_rank(IO_COMM, &io_rank) != MPI_SUCCESS ||
       MPI_Comm_size(IO_COMM, &io_size) != MPI_SUCCESS)
@@ -339,8 +362,8 @@ void write_checkpoint_parallel(const checkpoint_command &command) {
   }
 
   for (int component = 0; component < 3; ++component) {
-    receive_component(buffer.data(), component_bytes, owner_compute_rank,
-                      component);
+    network_seconds += receive_component(buffer.data(), component_bytes,
+                                         owner_compute_rank, component);
     if (component == 0 && command.reduced)
       write_parallel_reduced_plane(reduced_u, (const float *)buffer.data(),
                                    io_rank, command);
@@ -370,6 +393,12 @@ void write_checkpoint_parallel(const checkpoint_command &command) {
     fail("publish parallel asynchronous checkpoint file");
   if (MPI_Barrier(IO_COMM) != MPI_SUCCESS)
     fail("coordinate parallel checkpoint publish");
+  checkpoint_metrics result = {};
+  result.write_seconds = MPI_Wtime() - start;
+  result.network_seconds = network_seconds;
+  result.disk_seconds = result.write_seconds - result.network_seconds;
+  if (result.disk_seconds < 0.0) result.disk_seconds = 0.0;
+  return result;
 }
 #endif
 
@@ -394,6 +423,10 @@ void wait_for_checkpoint(void) {
         fail("checkpoint shard acknowledgements disagree");
       if (writer_ack.write_seconds > ack.write_seconds)
         ack.write_seconds = writer_ack.write_seconds;
+      if (writer_ack.network_seconds > ack.network_seconds)
+        ack.network_seconds = writer_ack.network_seconds;
+      if (writer_ack.disk_seconds > ack.disk_seconds)
+        ack.disk_seconds = writer_ack.disk_seconds;
     }
   }
   if (!snapshot_requests.empty() &&
@@ -413,8 +446,16 @@ void wait_for_checkpoint(void) {
   if (RANK == 0)
     printf("\nAsynchronous checkpoint %d completed in %.3f seconds.\n",
            ack.step, ack.write_seconds);
+  if (pending_checkpoint_timed && hit_timing_active()) {
+    hit_timing_add(HIT_TIMER_CHECKPOINT_NETWORK, ack.network_seconds,
+                   pending_checkpoint_bytes);
+    hit_timing_add(HIT_TIMER_CHECKPOINT_DISK, ack.disk_seconds,
+                   pending_checkpoint_bytes);
+  }
   snapshot_requests.clear();
   checkpoint_pending = false;
+  pending_checkpoint_timed = false;
+  pending_checkpoint_bytes = 0;
 }
 
 }  // namespace
@@ -436,6 +477,8 @@ void async_checkpoint_submit(float2 *u, float2 *v, float2 *w, int step,
   }
   if (snapshot_component_bytes != component_bytes)
     fail("checkpoint field size changed");
+  const bool capture_timed = hit_timing_active();
+  const double capture_start = capture_timed ? hit_timing_now() : 0.0;
   cudaCheck(cudaMemcpy(snapshot, u, component_bytes, cudaMemcpyDeviceToHost),
             "snapshot checkpoint u");
   cudaCheck(cudaMemcpy(snapshot + component_bytes / sizeof(float2), v,
@@ -444,6 +487,10 @@ void async_checkpoint_submit(float2 *u, float2 *v, float2 *w, int step,
   cudaCheck(cudaMemcpy(snapshot + 2 * component_bytes / sizeof(float2), w,
                        component_bytes, cudaMemcpyDeviceToHost),
             "snapshot checkpoint w");
+  if (capture_timed)
+    hit_timing_add(HIT_TIMER_CHECKPOINT_CAPTURE,
+                   hit_timing_now() - capture_start,
+                   3ull * (unsigned long long)component_bytes);
 
   checkpoint_command command = {};
   command.command = COMMAND_CHECKPOINT;
@@ -499,6 +546,13 @@ void async_checkpoint_submit(float2 *u, float2 *v, float2 *w, int step,
     }
   }
   checkpoint_pending = true;
+  pending_checkpoint_timed = capture_timed;
+  pending_checkpoint_bytes = 3ull * (unsigned long long)component_bytes;
+}
+
+void async_checkpoint_wait_compute(void) {
+  if (!is_compute_rank() || !async_checkpoint_enabled()) return;
+  wait_for_checkpoint();
 }
 
 void async_checkpoint_finish_compute(void) {
@@ -534,17 +588,18 @@ void async_checkpoint_service(void) {
     if (command.command == COMMAND_STOP) break;
     if (command.command != COMMAND_CHECKPOINT)
       fail("unknown checkpoint command");
-    const double start = MPI_Wtime();
+    checkpoint_metrics metrics = {};
 #ifdef H5_HAVE_PARALLEL
     if (io_size > 1 && io_size % command.compute_size == 0)
-      write_checkpoint_parallel(command);
+      metrics = write_checkpoint_parallel(command);
     else
 #endif
     if (io_size == 1)
-      write_checkpoint_serial(command);
+      metrics = write_checkpoint_serial(command);
     else
       fail("paired writers require parallel HDF5");
-    checkpoint_ack ack = {command.step, MPI_Wtime() - start};
+    checkpoint_ack ack = {command.step, metrics.write_seconds,
+                          metrics.network_seconds, metrics.disk_seconds};
     const int writers_per_compute_rank =
         io_size == 1 ? 1 : io_size / command.compute_size;
     const int destination =

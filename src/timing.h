@@ -13,10 +13,18 @@ enum hit_timing_region {
   HIT_TIMER_RK_UPDATE,
   HIT_TIMER_PROJECTION,
   HIT_TIMER_FFT_TOTAL,
+  HIT_TIMER_FFT_LOCAL,
+  HIT_TIMER_FFT_TRANSPOSE,
+  HIT_TIMER_FFT_D2H,
+  HIT_TIMER_FFT_MPI,
+  HIT_TIMER_FFT_H2D,
   HIT_TIMER_MPI_COLLECTIVE,
   HIT_TIMER_MPI_POINT_TO_POINT,
   HIT_TIMER_MPI_WAIT,
   HIT_TIMER_CHECKPOINT_IO,
+  HIT_TIMER_CHECKPOINT_CAPTURE,
+  HIT_TIMER_CHECKPOINT_NETWORK,
+  HIT_TIMER_CHECKPOINT_DISK,
   HIT_TIMER_FINAL_IO,
 #ifdef HIT_ENABLE_GPU_TIMING
   HIT_TIMER_GPU_FORCING_STREAM,
@@ -37,6 +45,8 @@ int hit_timing_active(void);
 int hit_timing_started(void);
 void hit_timing_add(enum hit_timing_region region, double seconds,
                     unsigned long long bytes);
+void hit_timing_set_mpi_detail(enum hit_timing_region region);
+void hit_timing_clear_mpi_detail(void);
 void hit_timing_write_csv(const char *filename, int rank, MPI_Comm communicator);
 #else
 static inline double hit_timing_now(void) { return 0.0; }
@@ -48,6 +58,10 @@ static inline void hit_timing_add(enum hit_timing_region region, double seconds,
                                   unsigned long long bytes) {
   (void)region; (void)seconds; (void)bytes;
 }
+static inline void hit_timing_set_mpi_detail(enum hit_timing_region region) {
+  (void)region;
+}
+static inline void hit_timing_clear_mpi_detail(void) {}
 static inline void hit_timing_write_csv(const char *filename, int rank,
                                         MPI_Comm communicator) {
   (void)filename; (void)rank; (void)communicator;
@@ -56,11 +70,26 @@ static inline void hit_timing_write_csv(const char *filename, int rank,
 
 #ifdef HIT_ENABLE_GPU_TIMING
 #include <cuda_runtime_api.h>
+struct hit_gpu_timing_interval {
+  cudaEvent_t start;
+  cudaStream_t stream;
+  enum hit_timing_region region;
+  unsigned long long bytes;
+};
 void hit_gpu_timing_begin(enum hit_timing_region region, cudaStream_t stream);
 void hit_gpu_timing_finish(enum hit_timing_region region, cudaStream_t stream);
+void hit_gpu_interval_begin(struct hit_gpu_timing_interval *interval,
+                            enum hit_timing_region region, cudaStream_t stream,
+                            unsigned long long bytes);
+void hit_gpu_interval_finish(struct hit_gpu_timing_interval *interval);
+void hit_gpu_timing_flush(void);
 #else
+struct hit_gpu_timing_interval { int unused; };
 #define hit_gpu_timing_begin(region, stream) ((void)0)
 #define hit_gpu_timing_finish(region, stream) ((void)0)
+#define hit_gpu_interval_begin(interval, region, stream, bytes) ((void)0)
+#define hit_gpu_interval_finish(interval) ((void)0)
+#define hit_gpu_timing_flush() ((void)0)
 #endif
 
 #endif

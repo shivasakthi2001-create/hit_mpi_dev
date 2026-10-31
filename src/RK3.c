@@ -182,9 +182,15 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
     u_host.y=(float2*)malloc(size);
     u_host.z=(float2*)malloc(size);
 
+   const bool checkpoint_timed=hit_timing_active();
+   const double capture_start=checkpoint_timed ? hit_timing_now() : 0.0;
    cudaCheck(cudaMemcpy(u_host.x,u.x,size,cudaMemcpyDeviceToHost),"MemInfo1_B");
    cudaCheck(cudaMemcpy(u_host.y,u.y,size,cudaMemcpyDeviceToHost),"MemInfo1_B");
    cudaCheck(cudaMemcpy(u_host.z,u.z,size,cudaMemcpyDeviceToHost),"MemInfo1_B");
+   if(checkpoint_timed)
+     hit_timing_add(HIT_TIMER_CHECKPOINT_CAPTURE,hit_timing_now()-capture_start,
+                    3ull*(unsigned long long)size);
+   const double disk_start=checkpoint_timed ? hit_timing_now() : 0.0;
    
    char filename[256], temporary[272];
    char filenumber[256];
@@ -223,6 +229,9 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
      MPI_Abort(MPI_COMM_WORLD,1); abort();
    }
    mpiCheck(MPI_Barrier(COMPUTE_COMM),"finalize checkpoint");
+   if(checkpoint_timed)
+     hit_timing_add(HIT_TIMER_CHECKPOINT_DISK,hit_timing_now()-disk_start,
+                    3ull*(unsigned long long)size);
    
    /*
    char filename_U[128];

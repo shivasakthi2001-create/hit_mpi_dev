@@ -68,6 +68,82 @@ static void cufftCheck( cufftResult error, const char* function )
 	return;
 }  
 
+#ifdef HIT_ENABLE_GPU_TIMING
+typedef void (*transpose_kernel)(float2 *, float2 *, cudaStream_t);
+
+static void timed_transpose(transpose_kernel kernel, float2 *input,
+                            float2 *output, cudaStream_t stream) {
+        hit_gpu_timing_interval interval = {};
+        hit_gpu_interval_begin(&interval, HIT_TIMER_FFT_TRANSPOSE, stream, 0);
+        kernel(input, output, stream);
+        hit_gpu_interval_finish(&interval);
+}
+
+static cufftResult timed_cufft_exec_c2c(cufftHandle plan, cufftComplex *input,
+                                         cufftComplex *output, int direction) {
+        hit_gpu_timing_interval interval = {};
+        hit_gpu_interval_begin(&interval, HIT_TIMER_FFT_LOCAL, compute_stream, 0);
+        const cufftResult result = cufftExecC2C(plan, input, output, direction);
+        hit_gpu_interval_finish(&interval);
+        return result;
+}
+
+static cufftResult timed_cufft_exec_r2c(cufftHandle plan, cufftReal *input,
+                                         cufftComplex *output) {
+        hit_gpu_timing_interval interval = {};
+        hit_gpu_interval_begin(&interval, HIT_TIMER_FFT_LOCAL, compute_stream, 0);
+        const cufftResult result = cufftExecR2C(plan, input, output);
+        hit_gpu_interval_finish(&interval);
+        return result;
+}
+
+static cufftResult timed_cufft_exec_c2r(cufftHandle plan, cufftComplex *input,
+                                         cufftReal *output) {
+        hit_gpu_timing_interval interval = {};
+        hit_gpu_interval_begin(&interval, HIT_TIMER_FFT_LOCAL, compute_stream, 0);
+        const cufftResult result = cufftExecC2R(plan, input, output);
+        hit_gpu_interval_finish(&interval);
+        return result;
+}
+
+static cudaError_t timed_fft_memcpy_async(void *destination, const void *source,
+                                           size_t bytes, cudaMemcpyKind kind,
+                                           cudaStream_t stream) {
+        enum hit_timing_region region;
+        if (kind == cudaMemcpyDeviceToHost)
+                region = HIT_TIMER_FFT_D2H;
+        else if (kind == cudaMemcpyHostToDevice)
+                region = HIT_TIMER_FFT_H2D;
+        else
+                return cudaMemcpyAsync(destination, source, bytes, kind, stream);
+
+        hit_gpu_timing_interval interval = {};
+        hit_gpu_interval_begin(&interval, region, stream,
+                               (unsigned long long)bytes);
+        const cudaError_t result =
+            cudaMemcpyAsync(destination, source, bytes, kind, stream);
+        if (result == cudaSuccess) hit_gpu_interval_finish(&interval);
+        return result;
+}
+
+#define trans_zyx_to_yzx(input, output, stream) \
+        timed_transpose(trans_zyx_to_yzx, input, output, stream)
+#define trans_yzx_to_zyx(input, output, stream) \
+        timed_transpose(trans_yzx_to_zyx, input, output, stream)
+#define trans_yzx_to_zyx_yblock(input, output, stream) \
+        timed_transpose(trans_yzx_to_zyx_yblock, input, output, stream)
+#define trans_zxy_to_zyx(input, output, stream) \
+        timed_transpose(trans_zxy_to_zyx, input, output, stream)
+#define trans_zyx_to_zxy(input, output, stream) \
+        timed_transpose(trans_zyx_to_zxy, input, output, stream)
+#define trans_zyx_yblock_to_yzx(input, output, stream) \
+        timed_transpose(trans_zyx_yblock_to_yzx, input, output, stream)
+#define cufftExecC2C timed_cufft_exec_c2c
+#define cufftExecR2C timed_cufft_exec_r2c
+#define cufftExecC2R timed_cufft_exec_c2r
+#define cudaMemcpyAsync timed_fft_memcpy_async
+#endif
+
 
 void setFftAsync(void){
 
@@ -351,6 +427,7 @@ void fftBack1T_B(float2* u1, int stid){
 
         cublasCheck(cublasSetStream(cublasHandle,compute_stream),"stream");
         cufftCheck(cufftSetStream(fft2_c2r,compute_stream),"SetStream");
+        hit_timing_set_mpi_detail(HIT_TIMER_FFT_MPI);
 #ifdef PIPE_XFER
 //if(pipe_xfer==1){
 #ifdef USE_GPU_MPI
@@ -480,6 +557,7 @@ END_RANGE_ASYNC
         cudaEventRecord(events[20+stid],h2d_stream);
 #endif
 //}//pipe_xfer
+        hit_timing_clear_mpi_detail();
         CHECK_CUDART( cudaStreamWaitEvent(compute_stream,events[20+stid],0) );
 
         //transpose(aux_dev[stid],(const float2*)u1,NZ*NY/SIZE,NY);//EP: last NX was NY
@@ -598,6 +676,7 @@ void fftForw1T_B(float2* u1, int stid){
         cublasCheck(cublasSetStream(cublasHandle,compute_stream),"stream");
         cufftCheck(cufftSetStream(fft1_c2c,compute_stream),"SetStream");
 
+        hit_timing_set_mpi_detail(HIT_TIMER_FFT_MPI);
 #ifdef PIPE_XFER
 //if(pipe_xfer==1){
 #ifdef USE_GPU_MPI
@@ -726,6 +805,7 @@ END_RANGE_ASYNC
         cudaEventRecord(events[20+stid],h2d_stream);
 #endif
 //}//pipe_xfer
+        hit_timing_clear_mpi_detail();
 
         cudaStreamWaitEvent(compute_stream,events[20+stid],0);
         //transposeBatched(u1,(const float2*)aux_dev[stid],myNx*NZ,myNy,SIZE);

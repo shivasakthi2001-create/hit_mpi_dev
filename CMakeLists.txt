@@ -83,7 +83,7 @@ add_subdirectory(third_party/libconfig-1.4.9 EXCLUDE_FROM_ALL)
 
 add_executable(hitMPI ${HIT_CPU_SOURCES} ${HIT_CUDA_SOURCES})
 option(HIT_ENABLE_TIMING "Collect low-overhead solver timings" ON)
-option(HIT_ENABLE_GPU_TIMING "Collect CUDA-event timings (adds device synchronization)" OFF)
+option(HIT_ENABLE_GPU_TIMING "Collect asynchronous CUDA-event timings" OFF)
 if(HIT_ENABLE_GPU_TIMING AND NOT HIT_ENABLE_TIMING)
     message(FATAL_ERROR "HIT_ENABLE_GPU_TIMING requires HIT_ENABLE_TIMING=ON")
 endif()
