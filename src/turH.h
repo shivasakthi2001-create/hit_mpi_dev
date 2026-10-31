@@ -10,7 +10,8 @@ extern cublasHandle_t cublasHandle;
 #include <cufft.h>
 
 extern int pipe_xfer;
-extern int min_kb_xfer;
+extern int gpu_mpi;
+extern int nonblocking_exchange;
 extern char host_name[MPI_MAX_PROCESSOR_NAME];
 extern char mybus[16];
 extern int together;
@@ -30,9 +31,12 @@ extern MPI_Status *recv_status;
 } while(0)
 
 
-//#define USE_NVTX
 #ifdef USE_NVTX
-#include "nvToolsExt.h"
+#ifdef HIT_USE_NVTX3
+#include <nvtx3/nvToolsExt.h>
+#else
+#include <nvToolsExt.h>
+#endif
 
 const uint32_t colors4[] = { 0x0000ff00, 0x000000ff, 0x00ffff00, 0x00ff00ff, 0x0000ffff, 0x00ff0000, 0x00ffffff };
 const int num_colors4 = sizeof(colors4)/sizeof(uint32_t);
@@ -140,6 +144,9 @@ typedef struct case_config_t {
   const char *read_file;
   int write_reduced;
   const char *timing_file;
+  int timing_enabled;
+  int gpu_timing_enabled;
+  int timing_warmup_steps;
 } case_config_t;
 
 #include "probes.h"

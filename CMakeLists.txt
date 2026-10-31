@@ -82,21 +82,49 @@ find_package(HDF5 REQUIRED COMPONENTS C HL)
 add_subdirectory(third_party/libconfig-1.4.9 EXCLUDE_FROM_ALL)
 
 add_executable(hitMPI ${HIT_CPU_SOURCES} ${HIT_CUDA_SOURCES})
-option(HIT_ENABLE_TIMING "Collect low-overhead solver timings" ON)
-option(HIT_ENABLE_GPU_TIMING "Collect asynchronous CUDA-event timings" OFF)
+
+# Solver feature choices live in run.conf so the configuration documents the
+# executable variant. CMake translates those choices into compile definitions
+# for features whose disabled path must compile away completely.
+set(HIT_ENABLE_TIMING ON)
+set(HIT_ENABLE_GPU_TIMING OFF)
+set(HIT_ENABLE_NVTX OFF)
+string(REGEX MATCH "timing[ \t\r\n]*:[ \t\r\n]*\\{[^}]*enabled[ \t]*=[ \t]*(true|false)"
+       _hit_timing_match "${_hit_run_config}")
+if(_hit_timing_match)
+    if(CMAKE_MATCH_1 STREQUAL "false")
+        set(HIT_ENABLE_TIMING OFF)
+    endif()
+endif()
+string(REGEX MATCH "timing[ \t\r\n]*:[ \t\r\n]*\\{[^}]*gpu[ \t]*=[ \t]*(true|false)"
+       _hit_gpu_timing_match "${_hit_run_config}")
+if(_hit_gpu_timing_match AND CMAKE_MATCH_1 STREQUAL "true")
+    set(HIT_ENABLE_GPU_TIMING ON)
+endif()
+string(REGEX MATCH "nvtx[ \t\r\n]*:[ \t\r\n]*\\{[^}]*enabled[ \t]*=[ \t]*(true|false)"
+       _hit_nvtx_match "${_hit_run_config}")
+if(_hit_nvtx_match AND CMAKE_MATCH_1 STREQUAL "true")
+    set(HIT_ENABLE_NVTX ON)
+endif()
 if(HIT_ENABLE_GPU_TIMING AND NOT HIT_ENABLE_TIMING)
-    message(FATAL_ERROR "HIT_ENABLE_GPU_TIMING requires HIT_ENABLE_TIMING=ON")
+    message(FATAL_ERROR "performance.timing.gpu requires performance.timing.enabled=true")
 endif()
 set_source_files_properties(${HIT_CPU_SOURCES} PROPERTIES LANGUAGE CXX)
 target_include_directories(hitMPI PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     ${HDF5_INCLUDE_DIRS})
-target_compile_definitions(hitMPI PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+target_compile_definitions(hitMPI PRIVATE NSS=${HIT_NSS} RES=${HIT_RES}
+    HIT_CONFIG_TIMING_ENABLED=$<BOOL:${HIT_ENABLE_TIMING}>
+    HIT_CONFIG_GPU_TIMING_ENABLED=$<BOOL:${HIT_ENABLE_GPU_TIMING}>
+    HIT_CONFIG_NVTX_ENABLED=$<BOOL:${HIT_ENABLE_NVTX}>)
 if(HIT_ENABLE_TIMING)
     target_compile_definitions(hitMPI PRIVATE HIT_ENABLE_TIMING=1)
 endif()
 if(HIT_ENABLE_GPU_TIMING)
     target_compile_definitions(hitMPI PRIVATE HIT_ENABLE_GPU_TIMING=1)
+endif()
+if(HIT_ENABLE_NVTX)
+    target_compile_definitions(hitMPI PRIVATE USE_NVTX=1)
 endif()
 target_link_libraries(hitMPI PRIVATE
     MPI::MPI_CXX
@@ -106,9 +134,20 @@ target_link_libraries(hitMPI PRIVATE
     CUDA::cuda_driver
     ${HDF5_LIBRARIES}
     libconfig::libconfig)
+if(HIT_ENABLE_NVTX)
+    if(TARGET CUDA::nvtx3)
+        target_compile_definitions(hitMPI PRIVATE HIT_USE_NVTX3=1)
+        target_link_libraries(hitMPI PRIVATE CUDA::nvtx3)
+    elseif(TARGET CUDA::nvToolsExt)
+        target_link_libraries(hitMPI PRIVATE CUDA::nvToolsExt)
+    else()
+        message(FATAL_ERROR "NVTX was enabled in run.conf, but CUDAToolkit exposes no NVTX target")
+    endif()
+endif()
 set_target_properties(hitMPI PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 
 message(STATUS "HIT configuration: NSS=${HIT_NSS}, RES=${HIT_RES}")
+message(STATUS "HIT features: timing=${HIT_ENABLE_TIMING}, GPU timing=${HIT_ENABLE_GPU_TIMING}, NVTX=${HIT_ENABLE_NVTX}")
 message(STATUS "CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
 
 option(HIT_BUILD_STATISTICS_TESTS "Build analytic CUDA/MPI statistics regression" OFF)
@@ -120,6 +159,25 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_include_directories(probe_integration_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
     target_compile_definitions(probe_integration_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_compile_definitions(probe_integration_test PRIVATE
+        HIT_CONFIG_TIMING_ENABLED=$<BOOL:${HIT_ENABLE_TIMING}>
+        HIT_CONFIG_GPU_TIMING_ENABLED=$<BOOL:${HIT_ENABLE_GPU_TIMING}>
+        HIT_CONFIG_NVTX_ENABLED=$<BOOL:${HIT_ENABLE_NVTX}>)
+    if(HIT_ENABLE_TIMING)
+        target_compile_definitions(probe_integration_test PRIVATE HIT_ENABLE_TIMING=1)
+    endif()
+    if(HIT_ENABLE_GPU_TIMING)
+        target_compile_definitions(probe_integration_test PRIVATE HIT_ENABLE_GPU_TIMING=1)
+    endif()
+    if(HIT_ENABLE_NVTX)
+        target_compile_definitions(probe_integration_test PRIVATE USE_NVTX=1)
+        if(TARGET CUDA::nvtx3)
+            target_compile_definitions(probe_integration_test PRIVATE HIT_USE_NVTX3=1)
+            target_link_libraries(probe_integration_test PRIVATE CUDA::nvtx3)
+        else()
+            target_link_libraries(probe_integration_test PRIVATE CUDA::nvToolsExt)
+        endif()
+    endif()
     target_link_libraries(probe_integration_test PRIVATE
         MPI::MPI_CXX CUDA::cudart CUDA::cufft CUDA::cublas CUDA::cuda_driver
         ${HDF5_LIBRARIES} libconfig::libconfig)

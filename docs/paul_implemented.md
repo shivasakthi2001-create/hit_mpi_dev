@@ -1,10 +1,10 @@
 # Implementation report since the ground-truth commit
 
 Last updated: 31 October 2026
-Branch: `codex/new-file-structure`
+Branch: `dev`
 Ground-truth baseline: `f51e9b3` (`main-with-stats`)
-Current committed HEAD: `4edb549`
-Committed change size: 32 files, 2,520 additions, 361 deletions
+Current committed HEAD: `0368c6a`
+Committed change size: 37 files, 3,829 additions, 361 deletions
 
 ## Executive summary
 
@@ -35,8 +35,9 @@ The most important findings are:
 - Separating solver communication from `MPI_COMM_WORLD` is necessary before
   safely assigning distinct compute and I/O roles.
 - Asynchronous checkpointing has a bounded design (one checkpoint in flight).
-  N=32 equality and timing validation now passes on Lichtenberg, while N=512
-  correctness and production-size performance measurements remain pending.
+  N=32 equality and timing validation passes on Lichtenberg. The first 50 N=512
+  scalar samples also remain byte-identical to the stored ground truth; controlled
+  production-size performance measurements remain pending.
 
 ## Baseline at `f51e9b3`
 
@@ -339,8 +340,70 @@ Selected maximum accumulated times over the measured post-warm-up window were:
 For the asynchronous checkpoint, capture took at most 0.049 ms, writer receive
 time 0.025 ms, and disk work 1.956 ms. These are N=32 functional measurements,
 not representative production performance numbers. The N=512 first-50-step
-comparison against `gound_truth/run-55580608` remains pending and no N=512
-performance conclusion is claimed here.
+comparison against `gound_truth/run-55580608` was still pending for this commit;
+section 9 records the later completed correctness run. No N=512 performance
+conclusion is claimed here.
+
+## 9. Move selectable build variants into `run.conf`
+
+Working change: `Move solver variants into run configuration` (not yet
+committed).
+
+### What changed
+
+- Replaced the `PIPE_XFER`, `USE_GPU_MPI`, `USE_NB_COMM`, and `USE_TOGETHER`
+  build variants with documented `application.communication` settings. One
+  executable can now select the collective baseline or pipelined host-staged and
+  GPU-direct blocking/nonblocking exchanges.
+- Added `batch_peers` for bounded groups of pipelined peer exchanges. Pipelined
+  XOR exchange now rejects non-power-of-two compute-rank counts explicitly.
+- Moved host timing, CUDA-event timing, the timing warm-up, and NVTX selection
+  into `application.performance`. CMake reads the same config and compiles out
+  disabled instrumentation, while startup rejects a runtime config that does
+  not match those compiled features.
+- Added CUDA Toolkit compatibility for NVTX 3 and the legacy NVTX target.
+- Removed the old `PIPE_XFER`, `MIN_KB_XFER`, and `TOGETHER` environment-variable
+  controls. They could not describe all compiled variants and made run
+  provenance ambiguous.
+- Added comments beside every new setting in `run.conf`, including data paths,
+  constraints, reconfiguration requirements, and intended production defaults.
+- Left implementation macros, include guards, HDF5 capability detection, and
+  fixed CUDA kernel tuning constants internal. They are not user-selectable
+  solver variants. `NSS` and `RES` were already derived from `run.conf`.
+
+### Design decisions
+
+- `pipeline=false`, `transfer="host_staged"`, `exchange="sendrecv"`, and
+  `batch_peers=1` preserve the ordinary host-staged `MPI_Alltoall` baseline.
+- Communication choices are runtime selections because they do not change data
+  layout or compiled kernels. Timing and NVTX remain compile-time translations
+  of config values so disabled instrumentation retains no per-step overhead.
+- GPU-direct mode requires CUDA-aware MPI and is allowed only with the pipelined
+  exchange. The config names the requirement rather than hiding it in a build
+  command.
+
+### Lichtenberg validation
+
+- Job `55819413` ran N=32 for 20 steps with two ranks on one H100. Collective,
+  pipelined host blocking, host nonblocking, GPU-direct blocking, GPU-direct
+  nonblocking, and timing-disabled cases produced byte-identical scalar CSVs.
+  `h5diff` found no difference in their step-20 checkpoints, and the
+  timing-disabled case produced no timing CSV.
+- The same smoke workflow compiled timing-enabled, CUDA-event-timed,
+  timing-disabled, and NVTX-enabled configurations successfully.
+- Job `55819448` used four ranks on one H100 so `batch_peers=2` covered multiple
+  remote peers. Host-staged and GPU-direct nonblocking cases again matched the
+  collective scalar CSV and checkpoint exactly.
+- Job `55819434` used two A100 GPUs with one compute rank per GPU for N=512. It
+  used the original three-component ISO512 input, the baseline diagnostics
+  cadence, and stopped after 50 steps. Its header plus 50 scalar samples were
+  byte-identical to the corresponding lines in
+  `gound_truth/run-55580608/output/statistics_small.dat`; therefore every one of
+  the 26 pointwise scalar columns had zero observed difference.
+
+These tests establish correctness of the configuration migration and supported
+communication paths. They do not establish which path is fastest at production
+scale; that requires controlled timing runs with identical hardware placement.
 
 ## Validation inventory and evidence level
 
@@ -359,7 +422,7 @@ performance conclusion is claimed here.
 | Compute communicator | Two-rank reference checkpoint `h5diff` | No numerical change expected | Temporary job prepared; files/log not retained |
 | Asynchronous writer | N=32 with two compute + two paired writers | Scalar statistics identical; step-20 checkpoint matches synchronous output with `h5diff` | Passed in Lichtenberg job `55815394` |
 | Performance instrumentation | N=32 host-staged and GPU-direct timing runs | Separate FFT/copy/MPI regions; GPU-direct D2H/H2D remain zero; maximum rank reported | Passed in Lichtenberg job `55815394` |
-| N=512 ground-truth regression | First 50 steps against `gound_truth/run-55580608` | Pointwise scalar quantities remain within the accepted tolerance | Pending |
+| N=512 ground-truth regression | First 50 steps against `gound_truth/run-55580608` | Header and all 50 scalar rows are byte-identical across all 26 columns | Passed in Lichtenberg job `55819434` |
 | Performance/scaling | Timing CSV on identical production-size cluster cases | FFT/MPI/I/O breakdown and strong/weak scaling | Not yet performed |
 
 During preparation of the documentation, `git diff --check` passed and the
@@ -382,8 +445,9 @@ design and is guarded by bitwise regression. The strongest negative conclusion
 is that a raw two-component initial condition is not safe; projection order
 matters. The reduced projected representation is useful but approximate. The
 performance infrastructure now passes a controlled N=32 Lichtenberg validation,
-but claims about production speedup, scaling, GPU-aware MPI, or asynchronous I/O
-must wait for the N=512 regression and controlled production-size measurements.
+and the configuration migration passes the required N=512 correctness window.
+Claims about production speedup, scaling, GPU-aware MPI, or asynchronous I/O
+still require controlled production-size measurements.
 
 ## Remaining work
 

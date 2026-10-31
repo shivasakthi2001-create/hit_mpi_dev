@@ -35,7 +35,29 @@ enum hit_timing_region {
   HIT_TIMER_COUNT
 };
 
-static const int HIT_TIMING_WARMUP_STEPS = 10;
+#ifndef HIT_CONFIG_TIMING_ENABLED
+#ifdef HIT_ENABLE_TIMING
+#define HIT_CONFIG_TIMING_ENABLED 1
+#else
+#define HIT_CONFIG_TIMING_ENABLED 0
+#endif
+#endif
+
+#ifndef HIT_CONFIG_GPU_TIMING_ENABLED
+#ifdef HIT_ENABLE_GPU_TIMING
+#define HIT_CONFIG_GPU_TIMING_ENABLED 1
+#else
+#define HIT_CONFIG_GPU_TIMING_ENABLED 0
+#endif
+#endif
+
+#ifndef HIT_CONFIG_NVTX_ENABLED
+#ifdef USE_NVTX
+#define HIT_CONFIG_NVTX_ENABLED 1
+#else
+#define HIT_CONFIG_NVTX_ENABLED 0
+#endif
+#endif
 
 #ifdef HIT_ENABLE_TIMING
 double hit_timing_now(void);

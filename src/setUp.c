@@ -4,7 +4,8 @@
 char host_name[MPI_MAX_PROCESSOR_NAME];
 char mybus[16];
 int pipe_xfer;
-int min_kb_xfer;
+int gpu_mpi;
+int nonblocking_exchange;
 int together;
 int SMCOUNT;
 
@@ -79,30 +80,11 @@ void setUp(void){
      printf("# SMs = %d\n", deviceProp.multiProcessorCount);
      printf("# clock = %d\n", deviceProp.clockRate);
    }
-   pipe_xfer = 1;
-   const char *name0= "PIPE_XFER";
-   char *value0;
-   value0 = getenv(name0);
-   if (value0 != NULL ){
-       pipe_xfer = atoi(value0);
-       if(rank==0) printf ("PIPE_XFER env var: %d \n",pipe_xfer);
-   }
-   min_kb_xfer = 512;
-   const char *name1= "MIN_KB_XFER";
-   char *value1;
-   value1 = getenv(name1);
-   if (value1 != NULL ){
-       min_kb_xfer = atoi(value1);
-       if(rank==0) printf ("MIN_KB_XFER env var: %d \n",min_kb_xfer);
-   }
-   together = 1;
-   const char *name2= "TOGETHER";
-   char *value2;
-   value2 = getenv(name2);
-   if (value2 != NULL ){
-       together = atoi(value2);
-       if(rank==0) printf ("TOGETHER env var: %d \n",together);
-   }
+   if(rank==0)
+     printf("# FFT communication: pipeline=%s transfer=%s exchange=%s batch_peers=%d\n",
+            pipe_xfer ? "true" : "false",
+            gpu_mpi ? "gpu_direct" : "host_staged",
+            nonblocking_exchange ? "nonblocking" : "sendrecv", together);
 
   send_requests = (MPI_Request*)malloc(SIZE*sizeof(MPI_Request));
   recv_requests = (MPI_Request*)malloc(SIZE*sizeof(MPI_Request));
@@ -121,37 +103,6 @@ void setUp(void){
 	int A=SIZE/Ndevices;
 	*/	
 
-/*
- if(RANK==0){
-        int cur_rank;
-        for(cur_rank=0; cur_rank<SIZE; cur_rank++){
-   printf("\n");
-       //int together=1;
-       //while( (NZ*(NX/SIZE)*(NY/SIZE)*sizeof(float2)*together) < min_kb_xfer*1024 ) together *= 2;
-  printf("together = %d \n",together);
-        int ii,ii_chunk;
-        for(ii_chunk=0; ii_chunk<(SIZE+together-1)/together; ii_chunk++){
-          if(ii_chunk==0){
-	      for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^cur_rank;
-              printf("iter %d: rank %d --> %d  \n",ii,cur_rank,dest);
-            }
-          }else{
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^cur_rank;
-              if(dest<min_dest) min_dest=dest;
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^cur_rank;
-              printf("iter %d: rank %d --> %d min_dest: %d \n",ii,cur_rank,dest,min_dest);
-            }
-          }
-        }
-        }
-
-}
-*/
 	//Setups
 	fftSetup();
 	setFftAsync();
@@ -246,6 +197,65 @@ void starSimulation(void){
         fprintf(stderr,"application.time must be finite and >= 0; application.max_steps is required and must be an integer >= 0\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+
+    // Communication variants are runtime choices so one executable can compare
+    // host-staged, GPU-direct, blocking, and nonblocking FFT exchanges.
+    pipe_xfer = 0;
+    gpu_mpi = 0;
+    nonblocking_exchange = 0;
+    together = 1;
+    config_lookup_bool(&config, "application.communication.pipeline", &pipe_xfer);
+    const char *transfer_mode = "host_staged";
+    const char *exchange_mode = "sendrecv";
+    config_lookup_string(&config, "application.communication.transfer", &transfer_mode);
+    config_lookup_string(&config, "application.communication.exchange", &exchange_mode);
+    config_lookup_int(&config, "application.communication.batch_peers", &together);
+    if(strcmp(transfer_mode,"host_staged")==0)
+      gpu_mpi=0;
+    else if(strcmp(transfer_mode,"gpu_direct")==0)
+      gpu_mpi=1;
+    else {
+      if(RANK==0) fprintf(stderr,"application.communication.transfer must be 'host_staged' or 'gpu_direct'\n");
+      MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    if(strcmp(exchange_mode,"sendrecv")==0)
+      nonblocking_exchange=0;
+    else if(strcmp(exchange_mode,"nonblocking")==0)
+      nonblocking_exchange=1;
+    else {
+      if(RANK==0) fprintf(stderr,"application.communication.exchange must be 'sendrecv' or 'nonblocking'\n");
+      MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    const int power_of_two_ranks = SIZE > 0 && (SIZE & (SIZE-1)) == 0;
+    if(together<1 || together>SIZE || (!pipe_xfer && gpu_mpi) ||
+       (pipe_xfer && !power_of_two_ranks)) {
+      if(RANK==0)
+        fprintf(stderr,"Invalid communication configuration: batch_peers must be in [1,%d], gpu_direct requires pipeline=true, and pipelined XOR exchange requires a power-of-two compute-rank count\n",SIZE);
+      MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+
+    // Timing and NVTX are compiled from run.conf to keep the disabled path free
+    // of instrumentation. Reject a different runtime file instead of silently
+    // running a binary whose feature set does not match its provenance.
+    int timing_enabled=HIT_CONFIG_TIMING_ENABLED;
+    int gpu_timing_enabled=HIT_CONFIG_GPU_TIMING_ENABLED;
+    int nvtx_enabled=HIT_CONFIG_NVTX_ENABLED;
+    int timing_warmup_steps=10;
+    config_lookup_bool(&config,"application.performance.timing.enabled",&timing_enabled);
+    config_lookup_bool(&config,"application.performance.timing.gpu",&gpu_timing_enabled);
+    config_lookup_int(&config,"application.performance.timing.warmup_steps",&timing_warmup_steps);
+    config_lookup_bool(&config,"application.performance.nvtx.enabled",&nvtx_enabled);
+    if(timing_enabled!=HIT_CONFIG_TIMING_ENABLED ||
+       gpu_timing_enabled!=HIT_CONFIG_GPU_TIMING_ENABLED ||
+       nvtx_enabled!=HIT_CONFIG_NVTX_ENABLED || timing_warmup_steps<0 ||
+       (gpu_timing_enabled && !timing_enabled)) {
+      if(RANK==0)
+        fprintf(stderr,"Performance configuration does not match this executable or is invalid. Reconfigure with the same run.conf (timing=%d/%d, gpu_timing=%d/%d, nvtx=%d/%d, warmup=%d).\n",
+                timing_enabled,HIT_CONFIG_TIMING_ENABLED,
+                gpu_timing_enabled,HIT_CONFIG_GPU_TIMING_ENABLED,
+                nvtx_enabled,HIT_CONFIG_NVTX_ENABLED,timing_warmup_steps);
+      MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
 	const char *output_root_value = "";
 	config_lookup_string(&config, "application.output.root", &output_root_value);
 	const char *read_file_value = "";
@@ -295,6 +305,9 @@ void starSimulation(void){
     case_config.write_file=write_file_path.c_str();
     case_config.read_file=read_file_value;
     case_config.timing_file=timing_file_path.c_str();
+    case_config.timing_enabled=timing_enabled;
+    case_config.gpu_timing_enabled=gpu_timing_enabled;
+    case_config.timing_warmup_steps=timing_warmup_steps;
     case_config.write_reduced=0;
     config_lookup_bool(&config,"application.write.reduced",&case_config.write_reduced);
 

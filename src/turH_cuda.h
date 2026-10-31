@@ -6,7 +6,8 @@
 #include <cufft.h>
 
 extern int pipe_xfer;
-extern int min_kb_xfer;
+extern int gpu_mpi;
+extern int nonblocking_exchange;
 extern char mybus[16];
 extern int together;
 

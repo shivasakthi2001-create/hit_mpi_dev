@@ -312,10 +312,146 @@ static void transposeBatched(float2* u_2,const float2* u_1,int Nx,int Ny,int bat
         return;
 }
 
+static size_t fft_peer_elements(void) {
+        return (size_t)NZ * (NY / SIZE) * (NX / SIZE);
+}
+
+// Stage remote peer slabs only when the configured exchange uses host memory.
+// GPU-direct MPI consumes aux_dev directly, while the non-pipelined fallback
+// keeps the original full-buffer D2H -> MPI_Alltoall -> H2D behavior.
+static void stage_fft_exchange(int stid) {
+        const size_t peer_elements = fft_peer_elements();
+        const size_t peer_bytes = peer_elements * sizeof(float2);
+        if (!pipe_xfer) {
+                cudaCheck(cudaMemcpyAsync(aux_host_1[stid], aux_dev[stid], size,
+                                          cudaMemcpyDeviceToHost, d2h_stream),
+                          "stage full FFT exchange");
+                cudaEventRecord(events[10 + stid], d2h_stream);
+                return;
+        }
+        if (gpu_mpi) return;
+
+        for (int iter = 1; iter < SIZE; ++iter) {
+                const int dest = RANK ^ iter;
+                cudaCheck(cudaMemcpyAsync(aux_host_1[stid] + dest * peer_elements,
+                                          aux_dev[stid] + dest * peer_elements,
+                                          peer_bytes, cudaMemcpyDeviceToHost,
+                                          d2h_stream),
+                          "stage peer FFT exchange");
+                cudaEventRecord(events[30 + 128 * stid + iter], d2h_stream);
+        }
+}
+
+static void complete_fft_exchange(float2 *receive_scratch, int stid) {
+        const size_t peer_elements = fft_peer_elements();
+        const size_t peer_bytes = peer_elements * sizeof(float2);
+        const int mpi_count = (int)peer_elements;
+        hit_timing_set_mpi_detail(HIT_TIMER_FFT_MPI);
+
+        if (!pipe_xfer) {
+                CHECK_CUDART(cudaEventSynchronize(events[10 + stid]));
+                MPIErr = MPI_Alltoall(aux_host_1[stid], mpi_count, MPI_DOUBLE,
+                                      aux_host_2[stid], mpi_count, MPI_DOUBLE,
+                                      COMPUTE_COMM);
+                mpiCheck(MPIErr, "transpose all-to-all");
+                CHECK_CUDART(cudaMemcpyAsync(aux_dev[stid], aux_host_2[stid],
+                                             size, cudaMemcpyHostToDevice,
+                                             h2d_stream));
+                cudaEventRecord(events[20 + stid], h2d_stream);
+                hit_timing_clear_mpi_detail();
+                return;
+        }
+
+        // Ensure the completion event also represents the local slab when no
+        // remote peers exist. Remote paths add their own stronger dependencies.
+        CHECK_CUDART(cudaStreamWaitEvent(h2d_stream, events[stid], 0));
+
+        for (int first = 1; first < SIZE; first += together) {
+                const int last = (first + together < SIZE) ? first + together : SIZE;
+                if (gpu_mpi) {
+                        CHECK_CUDART(cudaEventSynchronize(events[stid]));
+                        if (nonblocking_exchange) {
+                                for (int iter = first; iter < last; ++iter) {
+                                        const int dest = RANK ^ iter;
+                                        MPI_Irecv(receive_scratch + dest * peer_elements,
+                                                  mpi_count, MPI_DOUBLE, dest, 0,
+                                                  COMPUTE_COMM, &recv_requests[iter]);
+                                        MPI_Isend(aux_dev[stid] + dest * peer_elements,
+                                                  mpi_count, MPI_DOUBLE, dest, 0,
+                                                  COMPUTE_COMM, &send_requests[iter]);
+                                }
+                                MPI_Waitall(last - first, recv_requests + first,
+                                            MPI_STATUSES_IGNORE);
+                                MPI_Waitall(last - first, send_requests + first,
+                                            MPI_STATUSES_IGNORE);
+                        } else {
+                                for (int iter = first; iter < last; ++iter) {
+                                        const int dest = RANK ^ iter;
+                                        MPI_Sendrecv(aux_dev[stid] + dest * peer_elements,
+                                                     mpi_count, MPI_DOUBLE, dest, 0,
+                                                     receive_scratch + dest * peer_elements,
+                                                     mpi_count, MPI_DOUBLE, dest, 0,
+                                                     COMPUTE_COMM, MPI_STATUS_IGNORE);
+                                }
+                        }
+                        for (int iter = first; iter < last; ++iter) {
+                                const int dest = RANK ^ iter;
+                                cudaCheck(cudaMemcpyAsync(aux_dev[stid] + dest * peer_elements,
+                                                          receive_scratch + dest * peer_elements,
+                                                          peer_bytes,
+                                                          cudaMemcpyDeviceToDevice,
+                                                          h2d_stream),
+                                          "finish GPU-direct FFT exchange");
+                        }
+                } else if (nonblocking_exchange) {
+                        for (int iter = first; iter < last; ++iter) {
+                                const int dest = RANK ^ iter;
+                                MPI_Irecv(aux_host_2[stid] + dest * peer_elements,
+                                          mpi_count, MPI_DOUBLE, dest, 0,
+                                          COMPUTE_COMM, &recv_requests[iter]);
+                        }
+                        for (int iter = first; iter < last; ++iter) {
+                                const int dest = RANK ^ iter;
+                                CHECK_CUDART(cudaEventSynchronize(
+                                    events[30 + 128 * stid + iter]));
+                                MPI_Isend(aux_host_1[stid] + dest * peer_elements,
+                                          mpi_count, MPI_DOUBLE, dest, 0,
+                                          COMPUTE_COMM, &send_requests[iter]);
+                        }
+                        MPI_Waitall(last - first, recv_requests + first,
+                                    MPI_STATUSES_IGNORE);
+                        MPI_Waitall(last - first, send_requests + first,
+                                    MPI_STATUSES_IGNORE);
+                        for (int iter = first; iter < last; ++iter) {
+                                const int dest = RANK ^ iter;
+                                CHECK_CUDART(cudaMemcpyAsync(
+                                    aux_dev[stid] + dest * peer_elements,
+                                    aux_host_2[stid] + dest * peer_elements,
+                                    peer_bytes, cudaMemcpyHostToDevice, h2d_stream));
+                        }
+                } else {
+                        for (int iter = first; iter < last; ++iter) {
+                                const int dest = RANK ^ iter;
+                                CHECK_CUDART(cudaEventSynchronize(
+                                    events[30 + 128 * stid + iter]));
+                                MPI_Sendrecv(aux_host_1[stid] + dest * peer_elements,
+                                             mpi_count, MPI_DOUBLE, dest, 0,
+                                             aux_host_2[stid] + dest * peer_elements,
+                                             mpi_count, MPI_DOUBLE, dest, 0,
+                                             COMPUTE_COMM, MPI_STATUS_IGNORE);
+                                CHECK_CUDART(cudaMemcpyAsync(
+                                    aux_dev[stid] + dest * peer_elements,
+                                    aux_host_2[stid] + dest * peer_elements,
+                                    peer_bytes, cudaMemcpyHostToDevice, h2d_stream));
+                        }
+                }
+        }
+        cudaEventRecord(events[20 + stid], h2d_stream);
+        hit_timing_clear_mpi_detail();
+}
+
 void fftBack1T_A(float2* u1, int stid){
 	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
-        int myNx = NY/SIZE;
-        int myNy = NX/SIZE;
         stream_idx = stid;
         cublasCheck(cublasSetStream(cublasHandle,compute_stream),"stream");
         cufftCheck(cufftSetStream(fft1_c2c,compute_stream),"SetStream");
@@ -366,198 +502,17 @@ getchar();
 
         cudaEventRecord(events[stid],compute_stream);
         cudaStreamWaitEvent(d2h_stream,events[stid],0);
-//#define USE_GPU_MPI
-//#define PIPE_XFER
-//#define USE_TOGETHER
-//#define USE_NB_COMM
-
-#ifdef PIPE_XFER
-//if(pipe_xfer==1){
-#ifndef USE_GPU_MPI
-       //int together=1;
-       //while( (NZ*myNx*myNy*sizeof(float2)*together) < min_kb_xfer*1024 ) together *= 2;
-       //printf("together = %d\n",together);  
-//#ifdef USE_TOGETHER
-#if 0
-        int ii,ii_chunk;
-        for(ii_chunk=0; ii_chunk<(SIZE+together-1)/together; ii_chunk++){
-          if(ii_chunk==0){
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                CHECK_CUDART(cudaMemcpyAsync((float2*)aux_host_1[stid]+dest*NZ*myNx*myNy,(float2*)aux_dev[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToHost,d2h_stream));
-                cudaEventRecord(events[30+128*stid+ii],d2h_stream);              
-              }
-            }
-          }else{
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest<min_dest) min_dest=dest;
-            }
-            CHECK_CUDART(cudaMemcpyAsync((float2*)aux_host_1[stid]+min_dest*NZ*myNx*myNy,(float2*)aux_dev[stid]+min_dest*NZ*myNx*myNy,together*NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToHost,d2h_stream));
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              cudaEventRecord(events[30+128*stid+ii],d2h_stream);
-            }
-          }
-        }
-#else
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaCheck(cudaMemcpyAsync((float2*)aux_host_1[stid]+dest*NZ*myNx*myNy,(float2*)aux_dev[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToHost,d2h_stream),"copy");
-         cudaEventRecord(events[30+128*stid+iter],d2h_stream);
-       }
-#endif
-#endif
-#else
-//}else{
-        cudaCheck(cudaMemcpyAsync((float2*)aux_host_1[stid],(float2*)aux_dev[stid],size,cudaMemcpyDeviceToHost,d2h_stream),"copy");
-        cudaEventRecord(events[10+stid],d2h_stream);
-#endif
-//}//pipe_xfer
+        stage_fft_exchange(stid);
 	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 }
 
 void fftBack1T_B(float2* u1, int stid){
 	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
-         int myNx = NY/SIZE;
-         int myNy = NX/SIZE;
          int stream_idx = stid;
 
         cublasCheck(cublasSetStream(cublasHandle,compute_stream),"stream");
         cufftCheck(cufftSetStream(fft2_c2r,compute_stream),"SetStream");
-        hit_timing_set_mpi_detail(HIT_TIMER_FFT_MPI);
-#ifdef PIPE_XFER
-//if(pipe_xfer==1){
-#ifdef USE_GPU_MPI
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaEventSynchronize(events[stid]);
-         MPI_Sendrecv(aux_dev[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, u1+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-         //TODO: remove need to do this copy
-         cudaCheck(cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)u1+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToDevice,h2d_stream),"copy");
-       }
-       cudaEventRecord(events[20+stid],h2d_stream);
-#else
-#ifdef USE_TOGETHER
-        int ii,ii_chunk;
-        for(ii_chunk=0; ii_chunk<(SIZE+together-1)/together; ii_chunk++){
-          if(ii_chunk==0){
-#ifdef USE_NB_COMM
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                MPI_Irecv(aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &recv_requests[ii]);
-              }
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-                MPI_Isend(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &send_requests[ii]);
-              }
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                MPI_Wait(&recv_requests[ii],&recv_status[ii]);
-                CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-              }
-            }
-#else
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-START_RANGE_ASYNC("MPI",3)
-                MPI_Sendrecv(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-END_RANGE_ASYNC
-                CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-              }
-            }
-#endif
-          }else{
-#ifdef USE_NB_COMM
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              MPI_Irecv(aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &recv_requests[ii]);
-            }
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest<min_dest) min_dest=dest;
-              CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-              MPI_Isend(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &send_requests[ii]);
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-                int dest=ii^RANK;
-                MPI_Wait(&recv_requests[ii],&recv_status[ii]);
-                CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-            }
-            //CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+min_dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+min_dest*NZ*myNx*myNy,together*NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-#else
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest<min_dest) min_dest=dest;
-              CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-START_RANGE_ASYNC("MPI",3)
-              MPI_Sendrecv(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-END_RANGE_ASYNC
-            }
-            CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+min_dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+min_dest*NZ*myNx*myNy,together*NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-#endif
-          } 
-        }
-#else
-#ifdef USE_NB_COMM
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         MPI_Irecv(aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &recv_requests[iter]);
-       }
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaEventSynchronize(events[30+128*stid+iter]);
-         MPI_Send(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM);//, &send_requests[iter]);
-/*       }
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-*/
-         MPI_Wait(&recv_requests[iter],&recv_status[iter]);
-         CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-       }
-#else
-       //cudaCheck(cudaMemcpyAsync((float2*)u1+RANK*NZ*myNx*myNy,(float2*)aux_dev[stid]+RANK*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToDevice,compute_stream),"copy");
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaEventSynchronize(events[30+128*stid+iter]);
-START_RANGE_ASYNC("MPI",3)
-         MPI_Sendrecv(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-END_RANGE_ASYNC
-         cudaCheck(cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream),"copy");
-       }
-#endif
-#endif
-        CHECK_CUDART( cudaEventRecord(events[20+stid],h2d_stream) );
-#endif
-#else
-//}else{
-        CHECK_CUDART( cudaEventSynchronize(events[10+stid]) );
-START_RANGE_ASYNC("MPI",3)
-        MPIErr = MPI_Alltoall(aux_host_1[stid],NZ*myNx*myNy,MPI_DOUBLE,
-                              aux_host_2[stid],NZ*myNx*myNy,MPI_DOUBLE,
-                              COMPUTE_COMM);
-END_RANGE_ASYNC
-        mpiCheck(MPIErr,"transpoze");
-        CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid],(float2*)aux_host_2[stid],size,cudaMemcpyHostToDevice,h2d_stream) );
-        cudaEventRecord(events[20+stid],h2d_stream);
-#endif
-//}//pipe_xfer
-        hit_timing_clear_mpi_detail();
+        complete_fft_exchange(u1, stid);
         CHECK_CUDART( cudaStreamWaitEvent(compute_stream,events[20+stid],0) );
 
         //transpose(aux_dev[stid],(const float2*)u1,NZ*NY/SIZE,NY);//EP: last NX was NY
@@ -603,8 +558,6 @@ END_RANGE
 
 void fftForw1T_A(float2* u1, int stid){
 	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
-        int myNx = NY/SIZE;
-        int myNy = NX/SIZE;
         stream_idx = stid;
 
         cublasCheck(cublasSetStream(cublasHandle,compute_stream),"stream");
@@ -618,51 +571,7 @@ void fftForw1T_A(float2* u1, int stid){
 
   CHECK_CUDART( cudaEventRecord(events[stid],compute_stream) );
   CHECK_CUDART( cudaStreamWaitEvent(d2h_stream,events[stid],0) );
-//  cudaCheck(cudaMemcpyAsync((float2*)aux_host_1[stid],(float2*)aux_dev[stid],size,cudaMemcpyDeviceToHost,d2h_stream),"copy");
-//  cudaEventRecord(events[10+stid],d2h_stream);
-
-#ifdef PIPE_XFER
-//if(pipe_xfer==1){
-#ifndef USE_GPU_MPI
-#if 0
-//#ifdef USE_TOGETHER
-        int ii,ii_chunk;
-        for(ii_chunk=0; ii_chunk<(SIZE+together-1)/together; ii_chunk++){
-          if(ii_chunk==0){
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                CHECK_CUDART( cudaMemcpyAsync((float2*)aux_host_1[stid]+dest*NZ*myNx*myNy,(float2*)aux_dev[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToHost,d2h_stream) );
-                CHECK_CUDART( cudaEventRecord(events[30+128*stid+ii],d2h_stream) );
-              }
-            }
-          }else{
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest<min_dest) min_dest=dest;
-            }
-            CHECK_CUDART(cudaMemcpyAsync((float2*)aux_host_1[stid]+min_dest*NZ*myNx*myNy,(float2*)aux_dev[stid]+min_dest*NZ*myNx*myNy,together*NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToHost,d2h_stream));
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              CHECK_CUDART( cudaEventRecord(events[30+128*stid+ii],d2h_stream) );
-            }
-          }
-        }
-#else
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaCheck(cudaMemcpyAsync((float2*)aux_host_1[stid]+dest*NZ*myNx*myNy,(float2*)aux_dev[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToHost,d2h_stream),"copy");
-         cudaEventRecord(events[30+128*stid+iter],d2h_stream);
-       }
-#endif
-#endif
-#else
-//}else{
-        cudaCheck(cudaMemcpyAsync((float2*)aux_host_1[stid],(float2*)aux_dev[stid],size,cudaMemcpyDeviceToHost,d2h_stream),"copy");
-        cudaEventRecord(events[10+stid],d2h_stream);
-#endif
-//}//pipe_xfer
+  stage_fft_exchange(stid);
 	if(hit_timing_active()) hit_timing_add(HIT_TIMER_FFT_TOTAL,hit_timing_now()-timing_start,0);
 
 
@@ -670,142 +579,11 @@ void fftForw1T_A(float2* u1, int stid){
 
 void fftForw1T_B(float2* u1, int stid){
 	const double timing_start=hit_timing_active() ? hit_timing_now() : 0.0;
-        int myNx = NY/SIZE;
-        int myNy = NX/SIZE;
         stream_idx = stid;
         cublasCheck(cublasSetStream(cublasHandle,compute_stream),"stream");
         cufftCheck(cufftSetStream(fft1_c2c,compute_stream),"SetStream");
 
-        hit_timing_set_mpi_detail(HIT_TIMER_FFT_MPI);
-#ifdef PIPE_XFER
-//if(pipe_xfer==1){
-#ifdef USE_GPU_MPI
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaEventSynchronize(events[stid]);
-         MPI_Sendrecv(aux_dev[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, u1+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-         cudaCheck(cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)u1+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyDeviceToDevice,h2d_stream),"copy");
-       }
-        cudaEventRecord(events[20+stid],h2d_stream);
-#else
-#ifdef USE_TOGETHER
-        int ii,ii_chunk;
-        for(ii_chunk=0; ii_chunk<(SIZE+together-1)/together; ii_chunk++){
-          if(ii_chunk==0){
-#ifdef USE_NB_COMM
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                MPI_Irecv(aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &recv_requests[ii]);
-              }
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-                MPI_Isend(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &send_requests[ii]);
-              }
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                MPI_Wait(&recv_requests[ii],&recv_status[ii]);
-                CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-              }
-            }
-#else
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest!=RANK){
-                CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-START_RANGE_ASYNC("MPI",3)
-                MPI_Sendrecv(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-END_RANGE_ASYNC
-                CHECK_CUDART(cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream));
-              }
-            }
-#endif
-          }else{
-#ifdef USE_NB_COMM
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              MPI_Irecv(aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &recv_requests[ii]);
-            }
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest<min_dest) min_dest=dest;
-              CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-              MPI_Isend(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &send_requests[ii]);
-            }
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-                int dest=ii^RANK;
-                MPI_Wait(&recv_requests[ii],&recv_status[ii]);
-                CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-            }
-            //CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+min_dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+min_dest*NZ*myNx*myNy,together*NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-#else
-            int min_dest=999999;
-            for(ii=ii_chunk*together; ii<(ii_chunk+1)*together && ii<SIZE; ii++){
-              int dest=ii^RANK;
-              if(dest<min_dest) min_dest=dest;
-              CHECK_CUDART( cudaEventSynchronize(events[30+128*stid+ii]) );
-START_RANGE_ASYNC("MPI",3)
-              MPI_Sendrecv(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-END_RANGE_ASYNC
-            }
-            CHECK_CUDART(cudaMemcpyAsync((float2*)aux_dev[stid]+min_dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+min_dest*NZ*myNx*myNy,together*NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream));
-#endif
-          }
-        }
-#else
-#ifdef USE_NB_COMM
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         MPI_Irecv(aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, &recv_requests[iter]);
-       }
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaEventSynchronize(events[30+128*stid+iter]);
-         MPI_Send(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM);//, &send_requests[iter]);
-/*       }
-       
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-*/
-         MPI_Wait(&recv_requests[iter],&recv_status[iter]);
-         CHECK_CUDART( cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream) );
-       }
-#else
-       int iter;
-       for(iter=1; iter<SIZE; iter++){
-         int dest = RANK ^ iter;
-         cudaEventSynchronize(events[30+128*stid+iter]);
-START_RANGE_ASYNC("MPI",3)
-         MPI_Sendrecv(aux_host_1[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, aux_host_2[stid]+dest*NZ*myNx*myNy, NZ*myNx*myNy, MPI_DOUBLE, dest, 0, COMPUTE_COMM, MPI_STATUS_IGNORE);
-END_RANGE_ASYNC
-         cudaCheck(cudaMemcpyAsync((float2*)aux_dev[stid]+dest*NZ*myNx*myNy,(float2*)aux_host_2[stid]+dest*NZ*myNx*myNy,NZ*myNx*myNy*sizeof(float2),cudaMemcpyHostToDevice,h2d_stream),"copy");
-       }
-#endif
-#endif
-        cudaEventRecord(events[20+stid],h2d_stream);
-#endif
-#else
-//}else{
-        cudaEventSynchronize(events[10+stid]);
-START_RANGE_ASYNC("MPI",3)
-        MPIErr = MPI_Alltoall(aux_host_1[stid],NZ*myNx*myNy,MPI_DOUBLE,
-                              aux_host_2[stid],NZ*myNx*myNy,MPI_DOUBLE,
-                              COMPUTE_COMM);
-END_RANGE_ASYNC
-        mpiCheck(MPIErr,"transpoze");
-        cudaCheck(cudaMemcpyAsync((float2*)aux_dev[stid],(float2*)aux_host_2[stid],size,cudaMemcpyHostToDevice,h2d_stream),"copy");
-        cudaEventRecord(events[20+stid],h2d_stream);
-#endif
-//}//pipe_xfer
-        hit_timing_clear_mpi_detail();
+        complete_fft_exchange(u1, stid);
 
         cudaStreamWaitEvent(compute_stream,events[20+stid],0);
         //transposeBatched(u1,(const float2*)aux_dev[stid],myNx*NZ,myNy,SIZE);

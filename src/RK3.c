@@ -324,7 +324,8 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
 
     if(RANK==0) printf("\nRun limits: end time %.17g, maximum %d additional steps\n",config->time,config->max_steps);
 	while(counter_in < config->max_steps && time_elapsed < config->time){
-	  if(counter_in==HIT_TIMING_WARMUP_STEPS && !hit_timing_started()) {
+	  if(config->timing_enabled &&
+	     counter_in==config->timing_warmup_steps && !hit_timing_started()) {
 	    cudaCheck(cudaDeviceSynchronize(),"start timing window");
 	    mpiCheck(MPI_Barrier(COMPUTE_COMM),"start timing window");
 	    hit_timing_begin();
