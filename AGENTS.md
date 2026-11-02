@@ -18,8 +18,9 @@ These instructions apply to the complete repository.
 
 ## Implementation record
 
-- Document each completed behavioral change in `docs/paul_implemented.md`, using
-  its existing structure and level of detail.
+- Document each completed behavioral change for Jannis in
+  `docs/jannis_implemented.md`, using its existing structure and level of detail.
+  Keep `docs/paul_implemented.md` for Paul's work; do not append Jannis's work there.
 - Record at least: the commit or commit subject, what changed, why it changed,
   relevant design decisions, validation performed, measured findings, and any
   remaining limitations or follow-up work.
@@ -73,7 +74,7 @@ checkpoint, file-format, timing, and compile-flag changes, validate in this orde
    for intentionally approximate formats, report the maximum observed error and
    the tolerance used.
 5. Record the commands, configuration, compile flags, rank/GPU layout, ground-
-   truth source, and comparison result in `docs/paul_implemented.md`.
+   truth source, and comparison result in `docs/jannis_implemented.md`.
 
 Do not skip directly to `N=512`. Do not claim a change is correct, complete, or
 ready to commit when either required validation stage has not passed. If cluster
