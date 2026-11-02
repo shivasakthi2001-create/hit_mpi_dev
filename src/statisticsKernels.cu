@@ -254,15 +254,40 @@ static __global__ void maximumSpeed(vectorField u, double *partial, int nxsize) 
     if (tid == 0) for(int c=0;c<7;++c) partial[7*blockIdx.x+c] = maximum[c][0];
 }
 
+// Statistics calls are serialized on compute_stream and finish their copies
+// before returning, so all diagnostics can share one per-rank scratch buffer.
+static double *statistics_workspace = NULL;
+static size_t statistics_workspace_capacity = 0;
+
+void release_statistics_workspace(void) {
+    if (statistics_workspace)
+        cudaCheck(cudaFree(statistics_workspace), "statistics workspace free");
+    statistics_workspace = NULL;
+    statistics_workspace_capacity = 0;
+}
+
+static double *reserve_statistics_workspace(size_t bytes) {
+    if (bytes > statistics_workspace_capacity) {
+        release_statistics_workspace();
+        cudaCheck(cudaMalloc((void **)&statistics_workspace, bytes), "statistics workspace allocation");
+        statistics_workspace_capacity = bytes;
+    }
+    return statistics_workspace;
+}
+
+void prepare_statistics_workspace(bool scalar, int bins, bool components) {
+    const size_t scalar_bytes = scalar ? 9*STATS_BLOCKS*sizeof(double) : 0;
+    const size_t spectrum_bytes = bins > 0 ? (size_t)(STATS_BLOCKS+1)*bins*(components ? 3 : 1)*sizeof(double) : 0;
+    reserve_statistics_workspace(scalar_bytes > spectrum_bytes ? scalar_bytes : spectrum_bytes);
+}
+
 void statistics_spectral_kernel(vectorField u, double *local, bool budget, int kf) {
-    double *device;
     double host[9*STATS_BLOCKS];
-    cudaCheck(cudaMalloc((void **)&device, sizeof(host)), "statistics partial allocation");
+    double *device = reserve_statistics_workspace(sizeof(host));
     spectralStatistics<<<STATS_BLOCKS, STATS_THREADS, 0, compute_stream>>>(u, device, NXSIZE, IGLOBAL, REYNOLDS, budget, kf);
     cudaCheck(cudaGetLastError(), "spectral statistics launch");
     cudaCheck(cudaStreamSynchronize(compute_stream), "spectral statistics completion");
     cudaCheck(cudaMemcpy(host, device, sizeof(host), cudaMemcpyDeviceToHost), "spectral statistics copy");
-    cudaCheck(cudaFree(device), "statistics partial free");
     for (int c = 0; c < 9; ++c) {
         local[c] = 0.0;
         for (int block = 0; block < STATS_BLOCKS; ++block) local[c] += host[9*block+c];
@@ -270,14 +295,12 @@ void statistics_spectral_kernel(vectorField u, double *local, bool budget, int k
 }
 
 double statistics_max_speed_kernel(vectorField physical, double *minimum, double *maximum) {
-    double *device;
     double host[7*STATS_BLOCKS];
-    cudaCheck(cudaMalloc((void **)&device, sizeof(host)), "maximum speed allocation");
+    double *device = reserve_statistics_workspace(sizeof(host));
     maximumSpeed<<<STATS_BLOCKS, STATS_THREADS, 0, compute_stream>>>(physical, device, NXSIZE);
     cudaCheck(cudaGetLastError(), "maximum speed launch");
     cudaCheck(cudaStreamSynchronize(compute_stream), "maximum speed completion");
     cudaCheck(cudaMemcpy(host, device, sizeof(host), cudaMemcpyDeviceToHost), "maximum speed copy");
-    cudaCheck(cudaFree(device), "maximum speed free");
     double result[7]={0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
     for (int block=0;block<STATS_BLOCKS;++block)
         for(int c=0;c<7;++c) result[c]=fmax(result[c],host[7*block+c]);
@@ -331,10 +354,9 @@ static __global__ void sumShellBlocks(const double *partial, double *result, int
 }
 
 void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components) {
-    double *device;
     const int count = bins * (components ? 3 : 1);
     const size_t bytes = (size_t)count * sizeof(double);
-    cudaCheck(cudaMalloc((void **)&device, (STATS_BLOCKS+1)*bytes), "spectrum allocation");
+    double *device = reserve_statistics_workspace((STATS_BLOCKS+1)*bytes);
     shellEnergy<<<STATS_BLOCKS, STATS_THREADS, bytes, compute_stream>>>(u, device, bins, NXSIZE, IGLOBAL, components);
     cudaCheck(cudaGetLastError(), "spectrum histogram launch");
     double *result = device + STATS_BLOCKS*count;
@@ -342,5 +364,4 @@ void energy_spectrum_kernel(vectorField u, double *local, int bins, bool compone
     cudaCheck(cudaGetLastError(), "spectrum reduction launch");
     cudaCheck(cudaStreamSynchronize(compute_stream), "spectrum completion");
     cudaCheck(cudaMemcpy(local, result, bytes, cudaMemcpyDeviceToHost), "spectrum copy");
-    cudaCheck(cudaFree(device), "spectrum free");
 }

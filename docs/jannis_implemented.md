@@ -100,7 +100,7 @@ compute ranks, not rank-zero-local time. Rank 1 is responsible in all repeats.
 | Timing off, repeat 2 | Not instrumented | 104.38 |
 | GPU-event timing | 1.9008371500 | 104.32 |
 
-- Primary median: **1.90099768 s/step**; repeat range **1.90063100ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“1.90293294**
+- Primary median: **1.90099768 s/step**; repeat range **1.90063100ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“1.90293294**
   (about 0.12% spread). `timings.csv` is the unchanged full region report from
   median repeat 1; all other original CSVs are retained too.
 - Median whole-process timing-on versus off difference is **+0.0048%**. This
@@ -247,3 +247,124 @@ All pairs use the same allocation, GPU placement, configuration and outputs.
   No solver changes beyond this collective combination were included.
 
 Ground-truth spectrum maximum absolute error for this change: `8.6736173798840355e-19`.
+
+## Reuse statistics GPU workspace (2026-11-02)
+
+### Change and design
+
+- Commit subject: **Reuse statistics GPU workspace**.
+- Source base: `74336c20c1b669b7e160521664eb3da1e3164058` plus the retained
+  `runs/reuse-statistics-workspace-20261102/solver-change.patch`.
+- Spectral sums, total/component spectra and the physical-statistics fallback
+  share one GPU scratch allocation per compute rank. RK2/RK3 reserve the largest
+  configured requirement before integration and release it after integration.
+- Existing kernels, arithmetic, reductions and explicit synchronization are
+  unchanged. Calls finish their copies before returning, so sequential use on
+  compute_stream safely reuses storage. Concurrent diagnostic calls would need
+  separate ownership; this change does not introduce such concurrency.
+- All-disabled configuration requests zero bytes. Probes already allocate their
+  own small buffers once and are unchanged. Direct low-level kernel users retain
+  lazy allocation/growth, avoiding an incompatible mandatory setup step.
+- Explicit teardown resets the pointer/capacity, is idempotent and supports
+  recreation. Cleanup is charged to the existing diagnostics timing region;
+  initialization is outside RK stepping. Timing-disabled instrumentation still
+  compiles away. No new build/config flag or timing-only GPU synchronization.
+- Setup sizes the shared allocation to max(scalar/budget bytes, spectrum bytes).
+  At N=512 this is 18 KiB for scalar/budget-only, 0.871 MiB for total-spectrum
+  only, or **2738592 bytes = 2.612 MiB** for component spectra. Peak requested
+  statistics scratch size is unchanged; it now remains resident between
+  samples, which changes lifetime/overlap with other allocations. No full-field
+  buffer or extra FFT is introduced.
+
+### Required validation sequence
+
+Evidence: `runs/reuse-statistics-workspace-20261102/`; cluster directory
+`/work/scratch/jw75jula/hit-reuse-statistics-20261102`.
+
+1. N=32 job **55857408** passed in 17 s. Timing-on/off/GPU-event builds compile
+   and produce byte-identical scalar CSVs plus identical probe, full checkpoint
+   and final-field datasets. They also match the committed reference.
+2. The analytic statistics and CFL/probe integration tests pass on **1, 2 and 4
+   ranks**. Alternating scalar/spectrum/component/physical cases exercises reuse
+   and growth; added checks cover double cleanup, disabled setup and lazy
+   recreation after teardown. Independent CPU CFL/extrema references still pass.
+3. N=32 independent-feature job **55857480** passed in 14 s. Scalar-only,
+   budget-only, total-spectrum-only and fully disabled cases produce the expected
+   files and identical full checkpoints/final fields.
+4. N=32 allocation audit **55857540** passed in 8 s. A separate test-only
+   LD_PRELOAD wrapper logs cudaMalloc/cudaFree. Each rank allocates exactly one
+   178872-byte workspace and frees it exactly once across 20 steps. Disabled
+   statistics allocate no workspace. This tracer is NOT used in timing runs.
+5. Only after the N=32 numerical/feature smoke stage passed, N=512 job
+   **55857529** ran the first **50 steps**, completing in 17:57. Three old/new
+   timing pairs, two timing-off runs, a GPU-event run and an exact-input
+   ground-truth run all completed. CPU/GPU layout and compiler/flags/configs
+   follow the preceding baseline: node gvqc0003, two V100s, one compute rank/GPU,
+   six CPUs/rank, 3800 MiB/CPU, no I/O ranks, gcc 11.5.0, CUDA 12.9.1,
+   OpenMPI 4.1.8, HDF5 1.14.6, Release, CUDA architecture 70.
+6. The allocation-audit job overlapped the first changed performance run on
+   other GPUs of the same node for eight seconds. That timing pair is explicitly
+   excluded. Supplemental job **55859066**, completed in 3:16, provides pair 4.
+   Clean paired performance conclusions therefore use **pairs 2, 3 and 4**.
+   Both supplemental fields/checkpoints also match exactly. Pair 4 was in a new
+   allocation: its absolute times were materially lower for BOTH executables;
+   compare within pairs rather than treating all absolute times as equivalent.
+7. Scalar/budget CSVs are byte-identical across old/new production variants;
+   h5diff passes for probes, full step-50 checkpoints and full final fields.
+   The original-input run matches all 50 ground-truth scalar rows (26 columns),
+   budget samples and probe quantities exactly. Spectra pass rtol=1e-12 and
+   atol=1e-14, accounting for existing atomic-summation roundoff. Approximate
+   reduced-input and cadence differences described in the baseline record are
+   unchanged. Stored ground truth was read only.
+
+### Reproduction and retained evidence
+
+- `prepare.py` generates isolated configurations. `build.sh` builds N=32
+  hitMPI, probe_integration_test and statistics_test; `smoke.sh` and
+  `feature-smoke.sh` run the small variants. `allocation-audit.sh` compiles
+  `allocation_trace.cpp` and logs actual allocations in a separate job.
+- `build512.sh` requires smoke success markers before building N=512. It uses
+  `cmake -S . -B build512-MODE -DHIT_CONFIG_FILE=... -DCMAKE_CUDA_ARCHITECTURES=70`
+  and `cmake --build ... -j2 --target hitMPI`. All feature choices come from config.
+- `production.sh` interleaves changed and preserved committed-reference binaries;
+  `clean-pair.sh` adds the uncontaminated fourth pair. `collect.sh` retains
+  configs, process times, scheduler logs, hardware/MPI details, compile flags,
+  CMake caches, executable/input hashes and small diagnostic outputs.
+- `analyze.py` compares the first-50-step results and creates the JSON report and
+  `timings.csv` from the median clean repeat. Source and patch hashes are in
+  `manifest.json`. Large fields/checkpoints remain on the cluster; runs are
+  ignored by Git and are not part of the source changes.
+
+### Controlled performance results
+
+Metric: maximum accumulated time across compute ranks divided by 40 measured
+steps, after ten warm-up steps. Diagnostics are compared using TOTAL region
+seconds / 40, not per-call averages: cleanup adds one diagnostics entry, giving
+81 calls versus 80 in the reference.
+
+| Clean pair | Old RK s/step | New RK s/step | Old diagnostics ms/step | New diagnostics ms/step |
+|---|---:|---:|---:|---:|
+| 2 | 1.895966742 | 1.891998012 | 2.011547 | 1.824816 |
+| 3 | 1.899153185 | 1.894443097 | 1.969938 | 1.813129 |
+| 4 | 1.614491315 | 1.609026775 | 2.027174 | 1.828854 |
+
+- Clean paired median diagnostics time reduction: **9.28%**.
+- Clean paired median observed whole-step speedup: **0.249%**.
+  This is a small effect; absolute timings vary substantially across allocations.
+  Do not extrapolate a large overall speedup from reduced allocation counts.
+- Clean new median is 1.891998012 s/step; the
+  corresponding full breakdown is saved as `timings.csv` from `production-on-2`.
+- MPI collective counts are unchanged in every pair: allocation reuse does not
+  merge or remove numerical reductions.
+- Timing-on versus off whole-process median difference is
+  -0.077%, including startup/final I/O variation.
+  This is not evidence that timing instrumentation speeds up the solver. The
+  GPU-event run reports 1.898847715 s/step and 104.14 s whole-process time.
+- Ground-truth spectrum maximum absolute error: 1.7347234759768071e-18.
+- Regions overlap and must not be summed. The change is functionally validated
+  and removes repeated statistics GPU allocation/free calls. No solver arithmetic
+  changes or additional optimizations were bundled into it.
+
+Saved files: `timings.csv`, `gpu-timings.csv`, `paired-timings.csv`,
+`validation-and-timing-summary.json`, `manifest.json`, source/patch archives,
+allocation traces and `artifacts.tar.gz` in the evidence directory above.

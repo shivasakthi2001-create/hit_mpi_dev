@@ -271,6 +271,9 @@ void calc_energy_shell(vectorField u,float2* t,int ks);
 float caclCf(vectorField u,float2* t,int kf, case_config_t *config);
 
 
+// One shared GPU scratch allocation per rank/device; release before shutdown.
+void prepare_statistics_workspace(bool scalar, int bins, bool components);
+void release_statistics_workspace(void);
 void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
 void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components = false);
 double statistics_max_speed_kernel(vectorField physical, double *minimum = NULL, double *maximum = NULL);

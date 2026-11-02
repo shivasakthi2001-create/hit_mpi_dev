@@ -97,6 +97,9 @@ int RK2step(vectorField u,float* time, case_config_t *config)
     turnover_history turnovers = {};
     budget_history budget = {};
     FILE *budget_file = open_energy_budget(config);
+    prepare_statistics_workspace(config->stats_every > 0 || config->budget_enabled,
+                                 config->spectrum_enabled ? energy_spectrum_bins() : 0,
+                                 config->spectrum_components != 0);
 
 	//RK2 time steps	
 
@@ -184,6 +187,10 @@ int RK2step(vectorField u,float* time, case_config_t *config)
     close_statistics(statistics_file);
     close_statistics(spectrum_file);
     close_statistics(budget_file);
+    const double statistics_cleanup_start=hit_timing_active() ? hit_timing_now() : 0.0;
+    release_statistics_workspace();
+    if(hit_timing_active())
+        hit_timing_add(HIT_TIMER_DIAGNOSTICS,hit_timing_now()-statistics_cleanup_start,0);
 
 	*time=time_elapsed;
 

@@ -40,6 +40,9 @@ void collect_physical_statistics(vectorField physical, double *max_speed, double
 FILE *open_statistics(case_config_t *config);
 void write_statistics(FILE *file, double time, double dt, const flow_statistics *stats);
 void close_statistics(FILE *file);
+// One shared GPU scratch allocation per rank/device; release before shutdown.
+void prepare_statistics_workspace(bool scalar, int bins, bool components);
+void release_statistics_workspace(void);
 void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
 double statistics_max_speed_kernel(vectorField physical, double *minimum = NULL, double *maximum = NULL);
 

@@ -169,6 +169,15 @@ int main(int argc, char **argv) {
     near(global[8], 0, "uniform forcing power");
     energy_spectrum_kernel(u, shells.data(), bins);
     for (int b=0; b<bins; ++b) near(shells[b], 0, "uniform flow spectrum excludes mean");
+    // All preceding cases alternate scalar/spectrum/component/physical calls,
+    // exercising reuse, growth, and overwrite of formerly unrelated scratch.
+    release_statistics_workspace();
+    release_statistics_workspace(); // Idempotent teardown.
+    prepare_statistics_workspace(false,0,false); // Disabled diagnostics.
+    double repeated[9];
+    statistics_spectral_kernel(u,repeated,true,2); // Lazy recreation after teardown.
+    for(int c=0;c<9;++c) near(repeated[c],local[c],"statistics after workspace recreation");
+    release_statistics_workspace();
     for (int c=0; c<3; ++c) cudaCheck(cudaFree(device[c]), "free");
     cudaCheck(cudaStreamDestroy(compute_stream), "destroy stream");
     if (RANK == 0) printf("Statistics analytic tests passed (%d MPI ranks).\n", SIZE);

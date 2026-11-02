@@ -279,5 +279,6 @@ int main(int argc,char **argv) {
         H5Fclose(file);
         printf("Probe FFT/F/Fdt/HDF5 append integration passed (%d ranks), max error %.3g. RHS, dt and velocity unchanged.\n",SIZE,error);
     }
+    release_statistics_workspace();
     MPI_Barrier(COMPUTE_COMM); H5close(); require(finalize_compute_communicator()==MPI_SUCCESS,"compute communicator finalization"); MPI_Finalize();
 }
