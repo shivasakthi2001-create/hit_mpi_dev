@@ -106,16 +106,19 @@ START_RANGE("REDUCE",4)
         //MPI REDUCE
         CHECK_CUDART( cudaEventSynchronize(events[999]) );
 //cudaDeviceSynchronize();
-        reduceMAX(&umax[0],&umax[1],&umax[2]);
+        // All ten GPU results are floats and use MPI_MAX. Signed minima are
+        // already encoded as maxima of -u, so CFL and statistics share one
+        // collective without changing either kernel or its padding semantics.
+        const int count=max_speed ? 10 : 3;
+        float global[10];
+        mpiCheck(MPI_Allreduce(umax,global,count,MPI_FLOAT,MPI_MAX,COMPUTE_COMM),
+                 "CFL and statistics velocity maxima");
+        for(int c=0;c<3;++c) umax[c]=global[c];
         if (max_speed) {
-            double local[7], global[7];
-            for (int c=0; c<7; ++c) local[c]=umax[3+c];
-            mpiCheck(MPI_Allreduce(local, global, 7, MPI_DOUBLE, MPI_MAX,
-                                  COMPUTE_COMM), "statistics velocity extrema");
-            *max_speed=global[0];
-            for (int c=0; c<3; ++c) {
-                if (minimum) minimum[c]=-global[1+c];
-                if (maximum) maximum[c]=global[4+c];
+            *max_speed=(double)global[3];
+            for (int c=0;c<3;++c) {
+                if (minimum) minimum[c]=-(double)global[4+c];
+                if (maximum) maximum[c]=(double)global[7+c];
             }
         }
 END_RANGE

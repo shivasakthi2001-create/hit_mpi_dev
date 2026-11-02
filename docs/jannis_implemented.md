@@ -135,3 +135,115 @@ from several repeats; inspect final/checkpoint I/O separately and preserve
 correctness comparisons. Small changes comparable to the 0.12% repeat spread
 need more measurements. Do not compare this primary CSV to a timing-disabled
 or different-cadence/GPU run as if it were the same performance experiment.
+
+## Combine CFL and statistics MPI maxima (2026-11-02)
+
+- Replace three scalar CFL MPI_Allreduce calls, plus the optional statistics
+  collective, with one vector MPI_Allreduce in Fdt: three floats on ordinary
+  steps and ten floats on scalar-statistics steps.
+- GPU kernels, FFT-padding rules and output definitions are unchanged. Extrema
+  were already stored as floats; the previous conversion to double before MPI
+  added no precision. Conversion to double now occurs after the maximum.
+- The collective remains on COMPUTE_COMM and within the existing RHS/MPI timing
+  instrumentation. No feature flag or additional GPU allocation is introduced.
+- Independent CPU CFL-reference coverage was added to the integration test.
+- N=32 validation passed in job `55854190` on two V100s: timing-on/off/GPU
+  builds match each other and the saved baseline for scalar CSVs and full
+  probe/checkpoint/final fields. Independent CPU CFL and physical-extrema
+  integration passed with 1, 2 and 4 compute ranks, including statistics off.
+- N=512 validation passed in job `55854235` on node `gvqc0003`, two V100s,
+  one compute rank/GPU. The job completed successfully in 18 minutes.
+
+### Implementation and scope
+
+- Commit subject: **Combine CFL and statistics MPI maxima**.
+- Source base: `cc95995` plus `runs/combined-mpi-reduce-20261102/solver-change.patch`.
+  The source archive and patch hashes are recorded in that folder's manifest.
+- Only the active RK3 Fdt collective sequence changed. The legacy reduceMAX
+  helper used by other paths is untouched. Ordinary steps use one three-float
+  maximum reduction; sampled steps use one ten-float reduction instead of
+  three float scalar reductions and one seven-double reduction.
+- Minima retain their existing negative-value encoding. Each GPU result is
+  already a float; promoting it to double before maximum selection provided
+  no additional precision. Output conversions/definitions remain unchanged.
+- No new option, synchronization, full-field copy, GPU kernel, GPU memory
+  allocation or file-format change was introduced. The existing MPI timing
+  wrapper counts the collective in its existing region. Fdt no longer makes
+  the legacy helper's three tiny host allocations/frees.
+
+### Validation sequence and provenance
+
+- Retained evidence: `runs/combined-mpi-reduce-20261102/`; cluster folder:
+  `/work/scratch/jw75jula/hit-combined-reduce-20261102`.
+- `prepare.py`, `build.sh`, `smoke.sh`, `build512.sh`, `production.sh`, `collect.sh`
+  and `analyze.py` retain exact configs, commands and numerical comparisons.
+- Build commands follow the preceding baseline: Release, CUDA architecture 70,
+  gcc 11.5.0, CUDA 12.9.1, OpenMPI 4.1.8, HDF5 1.14.6; six CPUs/rank,
+  3800 MiB/CPU, no dedicated I/O ranks. Source code and compiler flags are
+  archived. All timing switches remain controlled through run.conf.
+- Smoke builds cover timing on/off and GPU-event timing. The on build also
+  builds probe_integration_test. The new independent CPU CFL reference includes
+  FFT padding exactly as the unchanged CFL GPU channels do; test extrema
+  references exclude padding, matching their separate existing semantics.
+- N=32 on/off/GPU results match one another and the previous N=32 baseline;
+  independent CFL/extrema integration passes with 1, 2 and 4 ranks.
+- Only after N=32 passed, ten 50-step N=512 invocations ran on the same two
+  V100 GPUs, interleaving three new timing runs with three runs of the preserved
+  baseline executable. Two timing-off runs, a GPU-event run and an exact-input
+  ground-truth run were included. Each timing window excludes the first ten
+  steps. The saved original production config/input/output cadence is retained.
+- For all production variants and old-executable references, scalar/budget CSVs
+  are byte-identical and h5diff passes for probes, step-50 full checkpoints and
+  full final fields. Spectrum comparisons pass rtol=1e-12, atol=1e-14, accounting
+  for the previously documented atomic-summation order variation.
+- The original-input reference matches all 50 ground-truth scalar rows (26
+  columns), all budget samples and probe quantities exactly. Projected-input
+  approximation/cadence differences described in the baseline section remain
+  unchanged; they are not new errors from this optimization.
+- Ground-truth files were read only. No new baseline replaced stored ground
+  truth. Large output fields remain on the cluster; small diagnostics/logs,
+  configs, hashes, CMake caches, compile flags and timing CSVs are archived locally.
+
+### Verified collective counts
+
+- N=32: 548 -> 518 total timed collective calls (10 sampled measured steps,
+  three calls saved per step).
+- N=512: **4420 -> 4332** total timed collective calls in every paired repeat.
+  For 40 measured steps with statistics every five steps, this saves
+  `32*2 + 8*3 = 88` calls. The counts include other solver collectives; this
+  change does not merge spectral-statistics or probe SUM reductions.
+- Additional explicit GPU allocation: **0 bytes**.
+
+### Controlled timings
+
+Metric: maximum accumulated RK time across compute ranks / 40 measured steps.
+All pairs use the same allocation, GPU placement, configuration and outputs.
+
+| Pair | Old seconds/step | New seconds/step | Observed speedup |
+|---|---:|---:|---:|
+| 1 | 1.9020543325 | 1.9011394050 | 0.0481% |
+| 2 | 1.9040779875 | 1.8438830400 | 3.2646% |
+| 3 | 1.9015619600 | 1.8954854575 | 0.3206% |
+
+- New median: **1.8954854575 s/step**; paired median observed speedup **0.3206%**.
+  Old median in this allocation: **1.9020543325 s/step**.
+- The unusually faster second new repeat creates approximately 3% variation
+  across new repeats. Therefore the 0.32% median improvement is not a robustly
+  resolved wall-clock gain. The reduction in MPI calls is established; a strong
+  end-to-end speedup claim would need more controlled measurements.
+- Timing-on whole-process median is 104.13 s versus timing-off median 103.96 s:
+  +0.1635%, including startup and final/checkpoint I/O variability. GPU-event
+  timing measured 1.901725105 s/step and 104.54 s whole-process time.
+- Overlapped regions must not be summed. Compare RK timing, checkpoint I/O,
+  final I/O and whole-process elapsed time separately.
+
+### Saved results
+
+- `runs/combined-mpi-reduce-20261102/timings.csv`: full report from new median
+  repeat 3, preserving the existing baseline in its separate directory.
+- `gpu-timings.csv`, `paired-timings.csv`, `validation-and-timing-summary.json`,
+  `manifest.json`, `artifacts.tar.gz`: detailed findings and provenance.
+- The functional change and both required validation stages are complete.
+  No solver changes beyond this collective combination were included.
+
+Ground-truth spectrum maximum absolute error for this change: `8.6736173798840355e-19`.

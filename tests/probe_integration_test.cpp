@@ -172,6 +172,20 @@ int main(int argc,char **argv) {
                         cudaCheck(cudaMemcpy(original_physical[c].data(),sd[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"save physical");
                         cudaCheck(cudaMemcpy(original_rhs[c].data(),*rd[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"save RHS");
                     }
+                    if(use_fdt) {
+                        // Independent CFL reference includes the original FFT
+                        // padding, exactly as the unchanged CFL GPU channels do.
+                        float local_abs[3]={0,0,0},global_abs[3];
+                        for(int c=0;c<3;++c) {
+                            const float *values=(const float *)original_physical[c].data();
+                            for(size_t h=0;h<2*count;++h) local_abs[c]=fmaxf(local_abs[c],fabsf(values[h]));
+                        }
+                        MPI_Allreduce(local_abs,global_abs,3,MPI_FLOAT,MPI_MAX,COMPUTE_COMM);
+                        const float n3_float=(float)N*N*N;
+                        const float speed=fabs(global_abs[0]/n3_float)+fabs(global_abs[1]/n3_float)+fabs(global_abs[2]/n3_float);
+                        const float expected_dt=fmin(0.5f/((N/3.0f)*speed),0.5f*REYNOLDS/((N/3.0f)*(N/3.0f)));
+                        require(dt==expected_dt,"Fdt disagrees with independent CFL reference");
+                    }
                     // Independent host reduction of the actual shifted physical grid.
                     double local_maximum=0.0, lo[3]={INFINITY,INFINITY,INFINITY}, hi[3]={-INFINITY,-INFINITY,-INFINITY};
                     for(size_t q=0;q<(size_t)NYSIZE*NX*N;++q) {
