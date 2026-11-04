@@ -114,6 +114,7 @@ typedef struct case_config_t {
   double time; // Absolute simulation end time.
   float resolution;
   int forcing;
+  int forcing_kf; // Strict upper radius: 0 < |k| < forcing_kf.
   int tauS;
   int stats_every;
   char *readU;

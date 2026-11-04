@@ -43,6 +43,7 @@ typedef struct case_config_t {
   double time; // Absolute simulation end time.
   float resolution;
   int forcing;
+  int forcing_kf; // Strict upper radius: 0 < |k| < forcing_kf.
   int tauS;
   int stats_every;
   char *readU;
@@ -274,6 +275,6 @@ float caclCf(vectorField u,float2* t,int kf, case_config_t *config);
 // One shared GPU scratch allocation per rank/device; release before shutdown.
 void prepare_statistics_workspace(bool scalar, int bins, bool components);
 void release_statistics_workspace(void);
-void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
+void statistics_spectral_kernel(vectorField u, double *local, bool budget, int kf);
 void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components = false);
 double statistics_max_speed_kernel(vectorField physical, double *minimum = NULL, double *maximum = NULL);

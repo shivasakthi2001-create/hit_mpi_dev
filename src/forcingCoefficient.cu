@@ -368,6 +368,50 @@ static __global__ void calcEnergyShellKernel2(float2* ux,float2* uy,float2* uz,f
     if(tx==0&&ty==0&&tz==0) t[0].x = scratch[0][0][0];
 }
 
+// Sum only the compact candidate cube, mapping global modes to their MPI slab.
+// AUX supplies at most 256 double partial sums; no allocation is needed here.
+static __global__ void forcedBandEnergy(vectorField u, double *partial, int kf,
+                                        int iglobal, int nxsize) {
+    __shared__ double sums[256];
+    const int width=2*kf-1;
+    const size_t candidates=(size_t)width*width*kf;
+    const double norm=1.0/((double)N*N*N);
+    double energy=0.0;
+    for(size_t p=(size_t)blockIdx.x*blockDim.x+threadIdx.x;
+        p<candidates; p+=(size_t)gridDim.x*blockDim.x) {
+        const int kz=p%kf;
+        const int ky=(int)((p/kf)%width)-(kf-1);
+        const int kx=(int)(p/((size_t)kf*width))-(kf-1);
+        const int kk=kx*kx+ky*ky+kz*kz;
+        const int gx=kx<0 ? NX+kx : kx;
+        if(kk==0 || kk>=kf*kf || gx<iglobal || gx>=iglobal+nxsize) continue;
+        const int gy=ky<0 ? NY+ky : ky;
+        const size_t h=((size_t)(gx-iglobal)*NY+gy)*NZ+kz;
+        const float2 values[3]={u.x[h],u.y[h],u.z[h]};
+        const double weight=(kz==0 || kz==N/2) ? 1.0 : 2.0;
+        for(int c=0;c<3;++c) {
+            const double re=values[c].x*norm, im=values[c].y*norm;
+            energy+=weight*(re*re+im*im);
+        }
+    }
+    sums[threadIdx.x]=energy;
+    __syncthreads();
+    for(int stride=128;stride;stride/=2) {
+        if(threadIdx.x<stride) sums[threadIdx.x]+=sums[threadIdx.x+stride];
+        __syncthreads();
+    }
+    if(threadIdx.x==0) partial[blockIdx.x]=sums[0];
+}
+
+static __global__ void finishForcedBandEnergy(double *partial, int blocks) {
+    if(threadIdx.x==0) {
+        double energy=0.0;
+        for(int b=0;b<blocks;++b) energy+=partial[b];
+        // The existing MPI reduction and coefficient use float precision.
+        ((float*)partial)[0]=(float)energy;
+    }
+}
+
 static __global__ void calcEnergyShellKernel(float2* ux,float2* uy,float2* uz,float2* t,int ks,int IGLOBAL,int NXSIZE)
 {
 	
@@ -499,7 +543,7 @@ static void calc_energy_shell2(vectorField u,float2* t,int ks)
         blocksPerGrid.y=1;
         blocksPerGrid.x=1;
 
-        calcEnergyShellKernel2<<<blocksPerGrid,threadsPerBlock>>>(u.x,u.y,u.z,t,ks,IGLOBAL,NXSIZE);
+        calcEnergyShellKernel2<<<blocksPerGrid,threadsPerBlock,0,compute_stream>>>(u.x,u.y,u.z,t,ks,IGLOBAL,NXSIZE);
         kernelCheck(RET,"calcEng2",1);
 
         return;
@@ -509,30 +553,26 @@ static void calc_energy_shell2(vectorField u,float2* t,int ks)
 
 float caclCf(vectorField u,float2* t,int kf, case_config_t *config)
 {
-
-	//conserving keta=2
-
-	int kmax=sqrt(2.0f)*N/3.0f;
-
-	//float res=config->resolution; //kmax*eta=res
-
-	float energy,energy_loc;
-	
-	calc_energy_shell2(u,t,kf);	
-        cudaMemcpy(&energy_loc,t,sizeof(float),cudaMemcpyDeviceToHost);
-        reduceSUM(&energy_loc,&energy);
-
-//printf("energy = %g %g \n",energy, energy_loc);
-//getchar();
-	//energy=sumElements(t);
-	
-	//if(RANK==0){
-	//printf("\nenergy_shell=%f\n",energy/2.0f);
-	//};
-
-	float Cf=ENERGY_IN/(energy);
-	
-	return Cf;
-
+    float energy_loc,energy;
+    // Retain the original arithmetic/reduction order for the production default.
+    // Its three-point local x stencil is unique only for slabs at least 3 wide.
+    if(kf==2 && NXSIZE>=3) {
+        calc_energy_shell2(u,t,kf);
+    } else {
+        const size_t candidates=(size_t)(2*kf-1)*(2*kf-1)*kf;
+        const int blocks=(int)((candidates+255)/256<256 ? (candidates+255)/256 : 256);
+        forcedBandEnergy<<<blocks,256,0,compute_stream>>>(u,(double*)t,kf,IGLOBAL,NXSIZE);
+        kernelCheck(RET,"forcedBandEnergy",1);
+        finishForcedBandEnergy<<<1,1,0,compute_stream>>>((double*)t,blocks);
+        kernelCheck(RET,"finishForcedBandEnergy",1);
+    }
+    cudaCheck(cudaMemcpyAsync(&energy_loc,t,sizeof(float),cudaMemcpyDeviceToHost,compute_stream),"forcing energy D2H");
+    cudaCheck(cudaStreamSynchronize(compute_stream),"forcing energy ready");
+    reduceSUM(&energy_loc,&energy);
+    const float Cf=ENERGY_IN/energy;
+    if(!isfinite(energy) || energy<=0.0f || !isfinite(Cf) || Cf<=0.0f) {
+        if(RANK==0) fprintf(stderr,"ERROR: forcing band 0 < |k| < %d has zero, nonfinite, or unrepresentable energy/coefficient (energy=%g). Simulation aborted.\n",kf,energy);
+        MPI_Abort(MPI_COMM_WORLD,1);
+    }
+    return Cf;
 }
-

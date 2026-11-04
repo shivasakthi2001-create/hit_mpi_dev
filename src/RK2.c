@@ -85,7 +85,7 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 
 	int frec=2000;
 
-	int kf=2;
+	const int kf=config->forcing_kf;
 		
 	float dt=0.0f;
 	float Cf;	

@@ -19,10 +19,12 @@ static void read(hid_t file,const char *name,hid_t type,void *data) {
     hid_t d=H5Dopen2(file,name,H5P_DEFAULT);
     require(d>=0 && H5Dread(d,type,H5S_ALL,H5S_ALL,H5P_DEFAULT,data)>=0,"HDF5 read failed"); H5Dclose(d);
 }
+#include "forcing_cutoff_checks.h"
+
 int main(int argc,char **argv) {
     MPI_Init(&argc,&argv); require(initialize_compute_communicator(MPI_COMM_WORLD)==MPI_SUCCESS,"compute communicator initialization");
     MPI_Comm_rank(COMPUTE_COMM,&RANK); MPI_Comm_size(COMPUTE_COMM,&SIZE);
-    require(argc==2,"usage: probe_integration_test new-file.h5");
+    require(argc==2 || argc==3,"usage: probe_integration_test new-file.h5 [zero-energy|nonfinite-energy]");
     require(N%SIZE==0,"grid must divide MPI size");
     NXSIZE=NYSIZE=N/SIZE; IGLOBAL=RANK*NXSIZE; H5open(); setUp();
     const size_t count=(size_t)NXSIZE*NY*NZ;
@@ -39,6 +41,17 @@ int main(int argc,char **argv) {
         cudaCheck(cudaMalloc((void **)ud[c],count*sizeof(float2)),"u allocation");
         cudaCheck(cudaMalloc((void **)rd[c],count*sizeof(float2)),"rhs allocation");
     }
+    if(argc==3) {
+        for(int c=0;c<3;++c) cudaCheck(cudaMemset(*ud[c],0,count*sizeof(float2)),"empty forcing fixture");
+        require(!strcmp(argv[2],"zero-energy") || !strcmp(argv[2],"nonfinite-energy"),"unknown forcing error fixture");
+        if(!strcmp(argv[2],"nonfinite-energy") && RANK==0) {
+            const float2 bad=make_float2(NAN,0);
+            cudaCheck(cudaMemcpy(u.x+1,&bad,sizeof(bad),cudaMemcpyHostToDevice),"nonfinite forcing fixture");
+        }
+        case_config_t config={}; caclCf(u,AUX,3,&config);
+        require(false,"invalid forcing energy did not abort");
+    }
+    verify_forcing_cutoffs(u,scratch,rhs);
     // u=3cos(z), v=2sin(x), w=4cos(2y): divergence-free, distinguishes all axes.
     for(int i=0;i<NXSIZE;++i) {
         int x=i+IGLOBAL;

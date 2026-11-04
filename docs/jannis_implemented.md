@@ -100,7 +100,7 @@ compute ranks, not rank-zero-local time. Rank 1 is responsible in all repeats.
 | Timing off, repeat 2 | Not instrumented | 104.38 |
 | GPU-event timing | 1.9008371500 | 104.32 |
 
-- Primary median: **1.90099768 s/step**; repeat range **1.90063100ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“1.90293294**
+- Primary median: **1.90099768 s/step**; repeat range **1.90063100ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ1.90293294**
   (about 0.12% spread). `timings.csv` is the unchanged full region report from
   median repeat 1; all other original CSVs are retained too.
 - Median whole-process timing-on versus off difference is **+0.0048%**. This
@@ -368,3 +368,285 @@ seconds / 40, not per-call averages: cleanup adds one diagnostics entry, giving
 Saved files: `timings.csv`, `gpu-timings.csv`, `paired-timings.csv`,
 `validation-and-timing-summary.json`, `manifest.json`, source/patch archives,
 allocation traces and `artifacts.tar.gz` in the evidence directory above.
+
+## Configure the forcing cutoff at runtime (2026-11-02)
+
+### Scope and source
+
+- Commit subject: `Configure the forcing cutoff at runtime`.
+- Source base: `dev`, commit `6b64846` (reusable statistics workspace).
+- Requested sequence: move the existing cutoff to run.conf and test N=32 first;
+  then support other cutoffs and perform the complete AGENTS.md validation.
+- Changes and validation are recorded here for Jannis; Paul's record is unchanged.
+- After validation, the user requested committing and pushing this change on
+  2026-11-04. Generated runs remain ignored and outside the source changes.
+  Ground truth is read only.
+
+### Implemented behavior and mathematics
+
+- Required `application.forcing_kf = 2;` is a runtime integer. Editing it does
+  not require recompilation. Both RK2 and active RK3 read the same configured
+  value; scalar budget collection receives it explicitly. Removed implicit
+  cutoff defaults from the statistics APIs so budget callers cannot silently
+  use a different band.
+- Supported interval is `2 <= forcing_kf <= floor(sqrt(2)*NSS/3)`:
+  2..15 at N=32 and 2..241 at N=512. This conservatively keeps the forced band
+  within the existing radial de-aliasing range and below the Nyquist plane.
+  The upper bound is validated against the executable's matched grid size.
+- The forced band is strictly `0 < |k| < forcing_kf`, not an inclusive radius,
+  shell count, or direct count of modes. RK2/RK3 explicitly exclude the zero
+  mode. The same strict boundary and zero exclusion apply to normalization and
+  budget input power.
+- With normalized Fourier coefficients `a_c = u_hat_c/N^3`, define
+  `Q_f = sum_band weight(k_z) * sum_c |a_c|^2`, where real-FFT multiplicity is
+  1 on the zero/Nyquist planes and 2 in the interior. Then
+  `C_f = ENERGY_IN/Q_f` and the budget input is `C_f * Q_f`.
+  `ENERGY_IN` itself remains the existing compile-time constant.
+- The old 3x3x2 CUDA stencil cannot normalize larger bands. The general path
+  enumerates the compact candidate cube, tests the spherical band, converts
+  signed global x/y modes to FFT indices, and reads only its owning MPI slab.
+  CUDA reduces in double precision, then converts the local sum to float for
+  the existing MPI_FLOAT/MPI_SUM coefficient calculation.
+- Retained the original arithmetic/reduction ordering for k_f=2 when local
+  x slabs are at least three entries wide. For narrower slabs the general path
+  avoids duplicate/out-of-bounds indices in the old three-entry local stencil.
+- Kernel execution and D2H are ordered on compute_stream. The host waits for
+  the required coefficient, then reduces over COMPUTE_COMM. Existing optional
+  forcing/dealias host and GPU timing regions cover this work; no synchronization
+  is added solely for timing.
+- Missing, wrong-type, fractional, out-of-range and empty-band cutoff settings
+  abort with an explicit ERROR before CUDA setup. A valid band with zero,
+  nonfinite or unrepresentable total energy/coefficient also aborts rather than
+  dividing by zero or advancing invalid state. The setting is required even
+  when forcing is disabled; disabling forcing still bypasses normalization.
+- The configured cutoff and strict band are printed in the solver log. A restart
+  uses the cutoff in its current run.conf, allowing a deliberate physics change.
+- No new persistent or per-step GPU allocation: general normalization reuses AUX
+  for at most 256 double partials (2048 bytes); each block uses 2048 bytes shared
+  memory. No extra FFT or full-grid buffer is introduced. The specialized
+  default path retains its existing small shared buffer.
+
+### Reproducible setup and N=32 validation
+
+- Local evidence: `runs/configurable-forcing-20261102/`.
+- Remote evidence: `/work/scratch/jw75jula/hit-configurable-forcing-20261102`.
+- Same modules, Release flags, CUDA architecture 70, host-staged collective FFT,
+  RES=2 and CFL=0.5 as the preceding baseline. One node gvqc0003, two V100-PCIE
+  32 GB GPUs, two compute ranks, six CPUs/rank, 3800 MiB/CPU. Analytic tests use
+  1, 2, 4 and 16 ranks, oversubscribing the same two GPUs where necessary.
+- Commands: `python3 prepare.py`; `bash build.sh`; `sbatch stage1.sh` for the
+  configuration-only snapshot, then `sbatch smoke.sh` for the generalized code.
+  Final-source recheck uses `sbatch final-smoke.sh`. Configs, source archives,
+  logs, CMake caches, flags, input/executable hashes and hardware are retained.
+- Configuration-only stage, job 55862327: COMPLETED, 15 s. N=32, 20 steps,
+  k_f=2; timing-on/off/GPU-event variants compile and match. Scalar statistics
+  and final velocity match the unchanged preceding executable exactly.
+- Generalized stage, job 55862433: COMPLETED, 28 s. All integer cutoffs 2..15
+  compared with an independent CPU Fourier sum, including every sign, strict
+  boundary, MPI ownership, a nonzero mean, and RK3 mode selection.
+- Exact final sources, job 55862594: COMPLETED, 27 s. Entire smoke suite rerun
+  after explicit signed-index casts and formatting cleanup. Maximum coefficient
+  relative error 4.27717167e-8, budget input error 4.27717168e-8, normalized RK
+  output error 1.5159967e-8 across all tested rank counts and cutoffs. Limits were
+  2e-6 for coefficient/input and 2e-7 for normalized RK output; spectral band
+  power agrees with the CPU reference within 1e-11 relative.
+- Full 20-step solver cases pass at k_f=2,3,4,8,15, plus forcing disabled.
+  All expected diagnostics/probes/final fields exist; timesteps and selected
+  scalar outputs are finite. Largest input-power error 8.92558941e-8 versus
+  the 2e-6 tolerance. Disabled forcing input is exactly zero.
+- Default k_f=2 final fields, checkpoints, scalar statistics and probes match
+  the preceding dev executable exactly; timing-on/off/GPU-event states match.
+- Missing cutoff, 0, 1, negative, above-limit, fractional, Boolean and int64
+  settings all stop with the expected configuration error. Separate zero-energy
+  and NaN-band fixtures stop with the expected forcing error.
+- Test-harness retry: job 55862500 stopped because an already-submitted script
+  reused an existing analytic output filename; exclusive file creation rejected
+  it. This was not a solver/math failure. Fresh names were used for the complete
+  successful recheck 55862594; failure and retry logs are retained.
+
+### N=512 validation
+
+- Commands: `bash build512.sh` is gated by the successful final-source N=32
+  marker; it builds timing-on/off/GPU-event executables with
+  `cmake -S . -B build512-MODE -DHIT_CONFIG_FILE=... -DCMAKE_CUDA_ARCHITECTURES=70`
+  and `cmake --build ... -j2 --target hitMPI`. Then `sbatch production.sh`;
+  `sbatch --dependency=afterok:55862642 boundary.sh`;
+  `python3 verify-boundary.py`; `bash collect.sh`; download the archive;
+  `python runs/configurable-forcing-20261102/analyze.py` locally.
+- Main job 55862642: COMPLETED, 10 min 40 s, gvqc0003, two V100 GPUs and two
+  compute ranks. Six 50-step invocations: changed default, unchanged dev
+  reference, timing disabled, GPU-event timing, original-input ground truth,
+  and runtime k_f=3. Ten warm-up steps leave 40 measured steps.
+- Production settings match current run.conf except max_steps=50 and isolated
+  absolute paths: projected-reduced ISO512 input, RES=2, CFL=0.5, forcing on,
+  scalar/spectrum/component-spectrum/budget cadence 5, 256 probes every step,
+  full final field/checkpoint. Reference executable:
+  `/work/scratch/jw75jula/hit-reuse-statistics-20261102/build512-on/hitMPI`.
+- Default k_f=2 scalar statistics and energy budgets are byte-identical to
+  unchanged dev and all timing variants. HDF5 probes, final full fields and
+  step-50 full checkpoints compare exactly using h5diff. Spectrum comparison
+  passes the established rtol=1e-12, atol=1e-14 allowance for atomic summation.
+- Ground truth: read-only `gound_truth/run-55580608/output`, first 50 steps.
+  The separate matching-input case reads the original ISO512 U/V/W files from
+  `/work/scratch/jw75jula/hit-n512-res2-v100-500steps-20261019-98876a93/initial-conditions/`
+  with scalar cadence 1. All 26 scalar columns, budget columns and probe arrays
+  match exactly. Spectrum maximum absolute error is 1.734723475976807e-18,
+  within rtol=1e-12, atol=1e-14. Stored final ground-truth fields are at a later
+  step and are not substituted for a step-50 reference; unchanged dev's full
+  step-50 state is the exact field/checkpoint regression reference.
+- The production projected-reduced initial field retains its already-documented
+  approximation differences against legacy-input ground truth. Maximum probe
+  velocity error is 1.430511474609375e-6; spectrum error 1.0616483914205332e-8.
+  Budget dk_dt/residual errors are 4.764546787328072e-6 / 4.788226306118304e-6
+  and do NOT pass a uniform rtol=atol=1e-6. They reproduce unchanged dev exactly;
+  the matching original-input comparison is exact. No tolerance was loosened
+  and ground-truth values were not modified.
+- Raw accumulated turnovers differ by 3.436056966152172e-6 because production
+  samples every five steps and the ground truth samples every step. A separate
+  cadence-matched reference computed in memory differs by 1.8215237478080848e-10.
+- Runtime k_f=3 completes 50 steps using the same executable, with a different
+  trajectory from k_f=2 as expected. Maximum input-power error is
+  9.092955788325696e-8, below the 2e-6 tolerance. A changed physical forcing band
+  is not expected to match k_f=2 ground truth.
+- Upper-bound job 55862726: COMPLETED, 28 s, same node/layout. Runtime k_f=241
+  completes five steps, sampling scalars/spectra/budget every step, and writes
+  finite TKE/positive dt and final fields. Maximum input-power error is
+  5.201963548806532e-8 versus tolerance 2e-6. No recompile was needed.
+- Boundary marker visibility on the login node lagged directory listings:
+  direct reads returned ENOENT although the successful batch had created them.
+  Repeated the same saved-CSV checks independently on the login node, writing
+  `boundary-check-summary.json` and `boundary-check-passed.txt`, then collected
+  under a fresh archive name. No numerical output was regenerated.
+- All successful solver logs were scanned for CUDA, MPI and HDF5/configuration
+  errors; no unexpected errors were found. Intentional invalid-input tests are
+  retained separately. Current solver/test sources were checked byte-for-byte
+  against the tested source archive (65 files).
+
+### Measured timings and retained evidence
+
+- Maximum accumulated RK time across compute ranks / 40 measured steps:
+  changed default 1.900693750 s/step; unchanged reference 1.842332723 s/step;
+  GPU-event variant 1.899436275 s/step; runtime k_f=3 1.842145600 s/step.
+- This one old/new pair observed the new default 3.17% slower. It is not a robust
+  performance estimate: earlier repeated tests on this node also showed sizeable
+  allocation/run variability. No speed improvement or unchanged-performance
+  guarantee is claimed. This request validates configurable forcing numerically.
+- Default forcing/dealias region is 41.7183 ms/step versus reference 32.2932;
+  diagnostics 1.94382 versus 1.81206 ms/step. Regions overlap and cannot be added.
+- Whole-process elapsed: timing-on 104.40 s, timing-off 103.63 s, GPU-event
+  104.31 s, unchanged reference 101.94 s, k_f=3 101.90 s. The single on/off
+  difference is +0.743%, including startup/final I/O variation.
+- Saved locally: `timings.csv`, `gpu-timings.csv`, `validation-summary.json`,
+  `manifest.json`, source snapshots/patch, scripts and `artifacts.tar.gz`.
+  The remote archive is named `validation-results.tar.gz`. Configs, small
+  diagnostics/probes, scheduler/build logs, compile flags/caches, allocation,
+  hardware/MPI details and executable/input hashes are retained. Full fields
+  and checkpoints remain on the cluster and are excluded from the small local
+  archive. Run folders are ignored by Git and will not be committed.
+- Validation is complete. The current production integrator is RK3; RK2 reads
+  the same setting and is compiled, but no RK2 runtime selector was introduced.
+
+## Repeat the default-cutoff timing comparison (2026-11-03)
+
+### Scope and controlled setup
+
+- Request: determine whether the configurable-cutoff implementation is slower
+  than the preceding code, following the inconclusive single-pair +3.17% result.
+- No solver changes or rebuilds. Reuse unchanged dev commit `6b64846` and the
+  configurable-cutoff binaries validated on 2026-11-02. Current solver/test files
+  match the tested source archive byte-for-byte. The existing successful N=32
+  smoke (55862594) and N=512 numerical regression (55862642) remain applicable.
+- Job 55881374, local evidence `runs/forcing-cutoff-timing-20261103/`, remote
+  `/work/scratch/jw75jula/hit-forcing-cutoff-timing-20261103`.
+- One exclusively reserved node gvqc0003; two V100 GPUs used by two compute
+  ranks. Same Release flags, architecture 70, MPI/modules and `--bind-to none`.
+  CUDA/C++ flags and definitions match old/new for each timing variant.
+- N=512, RES=2, CFL=0.5, default k_f=2, projected-reduced input, 50 steps/run,
+  ten warm-up steps, all original diagnostics/output cadence and full final
+  fields/checkpoints retained. Only output roots differ between repeats.
+- Four timing-on pairs, with ordering old/new, new/old, old/new, new/old to
+  balance ordering and drift. Then one timing-disabled control per version.
+- Primary metric: maximum accumulated RK-region seconds across compute ranks
+  divided by 40 measured steps. All four pairs will be retained; report paired
+  ratios, spread and an approximate Student-t interval on log ratios (df=3).
+- GPU clock/utilization/temperature/power telemetry at five-second cadence;
+  input/executable hashes before/after, rank/GPU placement, complete build flags,
+  scheduler allocation, exact submitted script and per-case configs/logs saved.
+  Full state comparisons occur after all timed runs to avoid concurrent I/O.
+- Submitted with `python3 prepare.py; sbatch benchmark.sh`. Initially queued
+  because the only usable V100 node was fully allocated. Hardware was not
+  substituted to shorten the wait.
+
+### Results
+
+- Job 55881374: COMPLETED, exit 0, 18 min 9 s, start 10:08:17 CET.
+  Queue time was about 12 min 15 s; the node became available before Slurm's
+  initial estimate. Ten solver invocations completed in one exclusive allocation.
+- Slurm reserved the whole node (96 CPUs, 364800 MiB and four V100 GPUs);
+  only two GPUs were used by the solver. The same rank/GPU placement was verified
+  in every case: rank 0 on bus 0000:99:00.0, rank 1 on 0000:ad:00.0. Absolute
+  timings should not be compared across allocations/physical GPU pairs as if
+  only the executable had changed.
+
+| Pair | Run order | Before s/step | After s/step | After minus before |
+|---|---|---:|---:|---:|
+| 1 | old, new | 1.823146532 | 1.844432112 | +1.167519% |
+| 2 | new, old | 1.893943873 | 1.822543843 | -3.769913% |
+| 3 | old, new | 1.951627608 | 1.845345833 | -5.445802% |
+| 4 | new, old | 1.854028758 | 1.850176425 | -0.207782% |
+
+- Median timestep before: 1.873986315 s; after: 1.844888973 s. Median paired
+  percentage change is -1.988847%; geometric-mean paired change -2.100073%.
+  The new code is faster in three pairs and slower in one. All four pairs are
+  included; none were removed as outliers.
+- Approximate 95% interval on the geometric-mean change: [-6.864835%, +2.908453%].
+  This uses Student-t on four paired log ratios, df=3, and assumes approximately
+  normal independent pair differences. Four pairs provide limited precision;
+  this is not an equivalence test and does not prove unchanged performance.
+- Conclusion: yesterday's single-pair +3.17% slowdown did not reproduce
+  consistently. These measurements do not establish a systematic slowdown or
+  speedup. The observed spread is larger than a small version effect; do not
+  advertise the negative point estimate as a verified optimization.
+- Timing-on whole-process medians: old 104.18 s, new 103.055 s. Single off
+  controls: old 103.52 s, new 102.22 s, giving rough on/off differences +0.638%
+  and +0.817%. These include startup/final I/O and use only one off control per
+  version; they are not corrections applied to the primary RK-region results.
+- Median forcing/dealias region: old 32.408585 ms/step, new 31.722253 ms/step.
+  Diagnostics: old 1.922681 ms/step, new 1.901092 ms/step. Complete region details
+  and responsible ranks are retained. Overlapping region times are not additive;
+  GPU-event-only regions remain zero in these GPU-timing-disabled builds and
+  must not be interpreted as zero operation cost.
+- Assigned-GPU active samples (utilization >=50%, five-second cadence) have
+  median SM clock 1380 MHz in every run. Most samples are exactly 1380 MHz;
+  one new-1 sample is 1357 MHz. Active sampled temperatures range 42..54 C.
+  No sustained clock reduction is apparent at this sampling resolution. This
+  does not identify the source of timing variation; CPU placement/NUMA, MPI and
+  other runtime variation were not separately isolated.
+- cuobjdump resource usage was collected on the login node, outside the GPU
+  timing workload. All 46 common functions have identical reported register,
+  stack, shared and local memory usage. New general-cutoff kernels/helpers are
+  present in the new executable but are not used by the k_f=2 fast path. These
+  static resource measurements are not a performance-causality test.
+- Configurations match after normalizing output root and the intentional on/off
+  timing switch. Compiler flags/definitions match old/new for each variant.
+  Input and executable hashes are unchanged before/after. Successful solver
+  logs have no unexpected CUDA, MPI, HDF5 or configuration errors.
+- Scalar statistics and budget files are byte-identical across all ten cases.
+  Probes, full final fields and step-50 checkpoints pass exact h5diff comparisons.
+  Spectra pass rtol=1e-12, atol=1e-14; maximum absolute difference is
+  8.673617379884035e-19. The prior first-50-step ground-truth regression remains
+  valid for these same executables; no ground-truth file was altered.
+- Collection/analysis commands after completion: `python3 collect.py` on the
+  cluster; download `paired-results.tar.gz`; locally run `analyze.py`,
+  `telemetry.py`, and `plot.py` in the evidence directory. The analysis-only
+  configuration normalizer was corrected to stay inside the timing group;
+  no run.conf or solver output was changed to resolve that analysis mismatch.
+- Saved locally: `paired-timings.csv`, `region-timings.csv`, `timing-analysis.json`,
+  representative `timings.csv`, `timing-comparison.png`, GPU/kernel-resource
+  reports, `manifest.json`, scripts and the small `paired-results.tar.gz` archive.
+  The representative breakdown is from the new run closest to the new median.
+  Per-case full timing CSVs retain all repeats and responsible ranks.
+- Full fields/checkpoints remain in the remote cases; the local archive omits
+  them. Only the relevant GPU/rank/thread environment fields are retained in
+  provenance. All run artifacts remain ignored by Git. No solver change,
+  commit or push was performed for this benchmark.

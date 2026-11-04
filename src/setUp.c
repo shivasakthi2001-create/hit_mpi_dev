@@ -179,6 +179,15 @@ void starSimulation(void){
         fprintf(stderr,"application.CFL must be finite, positive, and representable as a float\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+    config_setting_t *kf_setting=config_lookup(&config,"application.forcing_kf");
+    if(!kf_setting || config_setting_type(kf_setting)!=CONFIG_TYPE_INT ||
+       config_setting_get_int(kf_setting)<2 ||
+       config_setting_get_int(kf_setting)>(int)floor(sqrt(2.0)*NSS/3.0)) {
+        if(RANK==0) fprintf(stderr,"ERROR: application.forcing_kf is required and must be an integer in [2,%d] (strict forcing band 0 < |k| < k_f)\n",(int)floor(sqrt(2.0)*NSS/3.0));
+        MPI_Abort(MPI_COMM_WORLD,1); abort();
+    }
+    const int forcing_kf=config_setting_get_int(kf_setting);
+    if(RANK==0) printf("# Configured forcing cutoff k_f=%d: 0 < |k| < %d\n",forcing_kf,forcing_kf);
     // Run limits are required: never silently substitute a duration or step count.
     config_setting_t *end_setting=config_lookup(&config,"application.time");
     config_setting_t *steps_setting=config_lookup(&config,"application.max_steps");
@@ -289,6 +298,7 @@ void starSimulation(void){
 	  end_time,
 	  (float)configured_res,
 	  (int) config_setting_get_bool(config_lookup(&config,"application.forcing")),
+          forcing_kf,
 	  (int) config_setting_get_bool(config_lookup(&config,"application.tauS")),
 	  (int) config_setting_get_int(config_lookup(&config,"application.stats_every")),
 	  (char *) read_u_value,

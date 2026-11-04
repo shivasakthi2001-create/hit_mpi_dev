@@ -31,7 +31,7 @@ int energy_spectrum_bins(void);
 void energy_spectrum_kernel(vectorField u, double *local, int bins, bool components = false);
 FILE *open_energy_spectrum(case_config_t *config);
 void write_energy_spectrum(FILE *file, vectorField u, long long step, double time, bool components = false);
-void collect_spectral_statistics(vectorField u, flow_statistics *stats, bool budget = false, int kf = 2);
+void collect_spectral_statistics(vectorField u, flow_statistics *stats, bool budget, int kf);
 void update_turnovers(flow_statistics *stats, double time, turnover_history *history);
 FILE *open_energy_budget(case_config_t *config);
 void write_energy_budget(FILE *file, long long step, double time, double forcing_coefficient,
@@ -43,7 +43,7 @@ void close_statistics(FILE *file);
 // One shared GPU scratch allocation per rank/device; release before shutdown.
 void prepare_statistics_workspace(bool scalar, int bins, bool components);
 void release_statistics_workspace(void);
-void statistics_spectral_kernel(vectorField u, double *local, bool budget = false, int kf = 2);
+void statistics_spectral_kernel(vectorField u, double *local, bool budget, int kf);
 double statistics_max_speed_kernel(vectorField physical, double *minimum = NULL, double *maximum = NULL);
 
 #endif
