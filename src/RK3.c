@@ -1,5 +1,6 @@
 
 #include "turH.h"
+#include "symmetry.h"
 #include "async_checkpoint.h"
 #include <errno.h>
 #include <limits.h>
@@ -490,7 +491,8 @@ START_RANGE("projFourier",5)
 END_RANGE
 START_RANGE("imposeSymetry",5)
 	if(counter%1000==0){	
-	imposeSymetry(u);}
+	// Keep the existing first-step cadence while changing only the method.
+	if(directSymmetryEnabled()) directSymmetry(u); else imposeSymetry(u);}
 END_RANGE	
 	counter++;
         counter_in++;

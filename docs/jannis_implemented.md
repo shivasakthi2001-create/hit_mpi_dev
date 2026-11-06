@@ -650,3 +650,82 @@ allocation traces and `artifacts.tar.gz` in the evidence directory above.
   them. Only the relevant GPU/rank/thread environment fields are retained in
   provenance. All run artifacts remain ignored by Git. No solver change,
   commit or push was performed for this benchmark.
+
+
+## Add direct Hermitian pair projection (2026-11-06)
+
+- Commit subject: `Add direct Hermitian pair projection` (forcing split, change 6).
+- Isolated from the unfinished Alvelius work on baseline `611c27d`: the solver
+  still uses its existing negative-damping forcing and fixed power/viscosity.
+  `application.symmetry="direct"` selects pair projection; `"legacy"` retains
+  the original FFT round trip. A missing setting selects legacy; the repository
+  example explicitly selects direct. Invalid strings/types abort with an error.
+- Only the repair method changes here. Both choices retain the existing
+  `counter % 1000 == 0` post-RK location: completed steps 1, 1001, etc.
+  Moving startup/periodic placement is the following, separately tested change.
+- Direct repair snapshots the original three-component kz=0 plane, exchanges
+  partner rows using the compute communicator, and writes
+  `(a + conjugate(partner))/2`. Self-conjugate imaginary values and the zero mode
+  are zeroed. Interior kz modes remain untouched; the dealiased Nyquist plane
+  stays zero. Partner maps handle slab boundaries and self-messages.
+- GPU maps and two packed planes are allocated once and released at teardown.
+  At N=512 on two compute ranks, each GPU needs 6 MiB plus 2 KiB of row maps;
+  host-staged MPI additionally uses 6 MiB pinned host memory per rank. There is
+  no additional full-volume field. CUDA-aware MPI uses the device planes.
+- Repair orchestration, D2H, MPI, H2D and GPU kernels have separate optional
+  timing regions. Transfers/kernels use asynchronous CUDA events; readiness waits
+  serve communication correctness. Timing results retain communicator-wide
+  maximum durations and responsible ranks; overlapped regions are not additive.
+- Validation followed AGENTS.md: N=32 first (job `56006386`, 17 s), then N=512
+  first 50 steps (job `56006598`). All timing-on, timing-off and GPU-event builds
+  compiled and completed both legacy and direct configurations. N=32 ran 20
+  steps; production used N=512, RES=2, CFL=0.5, forcing_kf=2, 50 steps, time=0.1,
+  scalar/spectrum/budget cadence 5 and 256 probes every step, with warmup 10.
+  The ground-truth configuration additionally used scalar cadence 1 and the
+  original full ISO512 component inputs.
+- Builds: CMake Release, CUDA architecture 70, default Release optimization,
+  `HIT_BUILD_STATISTICS_TESTS=ON`; gcc/11.5.0-z7mc, cuda/12.9.1-rccb,
+  openmpi/4.1.8-6xzv and HDF5/1.14.6-kega. One node `gvqc0002`, two V100 GPUs,
+  two compute MPI ranks, six CPUs/rank, `mpirun --bind-to none -np 2`,
+  `HIT_IO_RANKS=0`, `OMP_NUM_THREADS=1`; NVTX disabled. Build/run switches came
+  from the corresponding run.conf, with no forcing integration compile options.
+- Independent original-pair fixture: exact full-field reference equality,
+  unchanged interior modes and idempotence at N=32 with 1/2/4 MPI ranks and
+  N=512 with two ranks; two-rank CUDA-aware MPI also passed at both resolutions.
+  Legacy scalar/budget CSVs, probe datasets and full final states exactly match
+  the prior validated baseline; timing variants match each other exactly for
+  those outputs. Spectrum comparisons use rtol=1e-12, atol=1e-14; maximum observed
+  variant/baseline spectrum difference was 1.734723475976807e-18.
+- Read-only ground truth: `gound_truth/run-55580608/output`, compared through
+  byte-identical SHA256-verified cluster copies. All first-50 scalar and budget
+  column strings and probe samples match exactly; spectra pass the same tolerance.
+  The initial undefined budget derivative is NaN in both files. A checker first
+  compared NaN numerically, rejected matching entries, then was corrected to
+  exact serialized-column comparison; the completed outputs were rechecked
+  without rerunning or altering the simulation or ground truth.
+- Direct versus legacy is intentionally not required to be bitwise identical:
+  changing FFT roundoff changes the trajectory slightly. Maximum sampled TKE
+  differences were 2.1099758837905824e-6 (N=32) and 6.21185025195814e-7 (N=512).
+  The direct operation itself matches the independent reference exactly.
+- Timing controls, N=512 mean wall step after the first 10 steps: direct on/off/
+  GPU-event = 1.8702275 / 1.8823775 / 1.871885 s; apparent overhead versus off
+  -0.645% / -0.557%. Legacy = 1.8736275 / 1.8696875 / 1.8652300 s (+0.211% /
+  -0.238%). These are single sequential samples, not evidence of a speedup.
+  GPU-event direct rk_step maximum = 1871.913 ms/call, rank 1. A separate N=32
+  cold first-repair check measured total 1.756 ms (rank 1), MPI 0.1395 ms (rank 1),
+  D2H 0.00970 ms and H2D 0.01235 ms (rank 0), and two GPU kernel intervals with
+  maximum mean-call 0.02763 ms (rank 0); allocation/startup costs are included.
+- Reproduction/evidence: `runs/symmetry-split-20261106/` locally and
+  `/work/scratch/jw75jula/hit-symmetry-split-20261106` on Lichtenberg contain the
+  isolated `six` source snapshot, final source archive, matching local/cluster
+  SHA256 manifests, configs, logs, timing CSVs and summaries. Commands:
+  `bash env.sh six build32`; `sbatch job.sh six smoke`; after that passed,
+  `bash env.sh six build512`; `sbatch job.sh six production`;
+  `bash env.sh six production --recheck` for the corrected read-only checker.
+  `python3 validate.py six extras` in the following GPU allocation checked
+  invalid selectors and cold GPU-event timing. The reference fixture is runnable
+  as `mpirun --bind-to none -np 2 BUILD/probe_integration_test unused.h5 symmetry-reference`;
+  add `HIT_TEST_SYMMETRY_GPU_DIRECT=1` for CUDA-aware MPI.
+- Limitations: this commit does not move the first correction ahead of fresh-run
+  diagnostics, alter forcing, persist diagnostic restart histories, or establish
+  a statistically robust timestep speedup. No run directories are committed.

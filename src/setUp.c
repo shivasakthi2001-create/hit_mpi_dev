@@ -1,4 +1,5 @@
 #include "turH.h"
+#include "symmetry.h"
 #include "async_checkpoint.h"
 
 char host_name[MPI_MAX_PROCESSOR_NAME];
@@ -206,6 +207,8 @@ void starSimulation(void){
         fprintf(stderr,"application.time must be finite and >= 0; application.max_steps is required and must be an integer >= 0\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+
+    configureSymmetry(&config);
 
     // Communication variants are runtime choices so one executable can compare
     // host-staged, GPU-direct, blocking, and nonblocking FFT exchanges.
@@ -510,6 +513,7 @@ void starSimulation(void){
 
 	if (RANK == 0){ printf("Nothing important left to do.\n");}
 
+	releaseDirectSymmetry();
 	config_destroy(&config);
 
 return;

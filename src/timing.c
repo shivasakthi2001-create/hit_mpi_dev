@@ -41,9 +41,14 @@ static const char *region_names[HIT_TIMER_COUNT] = {
   "checkpoint_capture",
   "checkpoint_network",
   "checkpoint_disk",
-  "final_io"
+  "final_io",
+  "symmetry_total",
+  "symmetry_d2h",
+  "symmetry_mpi",
+  "symmetry_h2d"
 #ifdef HIT_ENABLE_GPU_TIMING
   ,"gpu_forcing_stream",
+  "gpu_symmetry",
   "gpu_rhs_stream",
   "gpu_rk_update",
   "gpu_projection"

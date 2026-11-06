@@ -1,5 +1,6 @@
 // Actual solver FFT + F/Fdt hooks + HDF5 schema/append/read-only regression.
 #include "turH.h"
+#include "symmetry.h"
 #include <array>
 #include <vector>
 #include <cstring>
@@ -40,6 +41,42 @@ int main(int argc,char **argv) {
         host[c].resize(count,make_float2(0,0));
         cudaCheck(cudaMalloc((void **)ud[c],count*sizeof(float2)),"u allocation");
         cudaCheck(cudaMalloc((void **)rd[c],count*sizeof(float2)),"rhs allocation");
+    }
+
+    if(argc==3 && !strcmp(argv[2],"symmetry-reference")) {
+        // Exercise both production communication paths without changing FFT setup.
+        gpu_mpi=getenv("HIT_TEST_SYMMETRY_GPU_DIRECT") ? 1 : 0;
+        for(int c=0;c<3;++c) {
+            for(int x=0;x<NXSIZE;++x) for(int y=0;y<NY;++y) {
+                const int gx=IGLOBAL+x;
+                host[c][(size_t(x)*NY+y)*NZ]=make_float2(float(3*gx+y+c+1),float(gx-2*y+c));
+                host[c][(size_t(x)*NY+y)*NZ+1]=make_float2(float(c+1),float(gx+y));
+            }
+            cudaCheck(cudaMemcpy(*ud[c],host[c].data(),count*sizeof(float2),cudaMemcpyHostToDevice),"symmetry fixture");
+        }
+        directSymmetry(u);
+        for(int c=0;c<3;++c) {
+            cudaCheck(cudaMemcpy(host[c].data(),*ud[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"symmetry result");
+            for(int x=0;x<NXSIZE;++x) for(int y=0;y<NY;++y) for(int z=0;z<NZ;++z) {
+                const int gx=IGLOBAL+x,px=(NX-gx)%NX,py=(NY-y)%NY;
+                float2 expected=make_float2(0,0);
+                if(z==0) expected=make_float2(.5f*float(3*gx+y+c+1)+.5f*float(3*px+py+c+1),.5f*float(gx-2*y+c)-.5f*float(px-2*py+c));
+                if(z==0 && gx==0 && y==0) expected=make_float2(0,0);
+                if(z==1) expected=make_float2(float(c+1),float(gx+y));
+                const float2 actual=host[c][(size_t(x)*NY+y)*NZ+z];
+                require(actual.x==expected.x && actual.y==expected.y,"direct symmetry differs from independent original-pair reference");
+            }
+        }
+        // Repeating the operation must be idempotent and reuse the buffers.
+        directSymmetry(u);
+        std::vector<float2> again(count);
+        for(int c=0;c<3;++c) {
+            cudaCheck(cudaMemcpy(again.data(),*ud[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"repeated symmetry result");
+            require(!memcmp(again.data(),host[c].data(),count*sizeof(float2)),"repair is not idempotent");
+        }
+        releaseDirectSymmetry();
+        if(RANK==0) printf("DIRECT_SYMMETRY_REFERENCE_PASSED N=%d ranks=%d\n",N,SIZE);
+        MPI_Barrier(COMPUTE_COMM);H5close();finalize_compute_communicator();MPI_Finalize();return 0;
     }
     if(argc==3) {
         for(int c=0;c<3;++c) cudaCheck(cudaMemset(*ud[c],0,count*sizeof(float2)),"empty forcing fixture");

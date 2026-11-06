@@ -60,6 +60,7 @@ set(HIT_CUDA_SOURCES
     src/calc_U_W.cu
     src/dealias.cu
     src/forcingCoefficient.cu
+    src/symmetryDirect.cu
     src/imposeSymetry.cu
     src/kernelCheck.cu
     src/phaseShift.cu
