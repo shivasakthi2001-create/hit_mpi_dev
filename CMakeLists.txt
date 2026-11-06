@@ -196,3 +196,16 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_link_libraries(statistics_test PRIVATE
         MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
 endif()
+
+# Independent generator tests share the existing validation build switch. They
+# are not linked into hitMPI and do not select or change simulation forcing.
+if(HIT_BUILD_STATISTICS_TESTS)
+    add_executable(forcing_alvelius_core_test tests/forcing_alvelius_core_test.cpp)
+    target_include_directories(forcing_alvelius_core_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_executable(forcing_alvelius_cuda_test tests/forcing_alvelius_cuda_test.cu src/forcingAlvelius.cu)
+    target_include_directories(forcing_alvelius_cuda_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(forcing_alvelius_cuda_test PRIVATE OMPI_SKIP_MPICXX=1)
+    target_link_libraries(forcing_alvelius_cuda_test PRIVATE MPI::MPI_CXX CUDA::cudart)
+    # Use the MPI C++ wrapper even though this target contains only CUDA sources.
+    set_target_properties(forcing_alvelius_cuda_test PROPERTIES LINKER_LANGUAGE CXX)
+endif()

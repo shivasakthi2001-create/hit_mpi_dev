@@ -652,6 +652,145 @@ allocation traces and `artifacts.tar.gz` in the evidence directory above.
   commit or push was performed for this benchmark.
 
 
+## Add a standalone Alvelius spectral-force generator (2026-11-03, side conversation)
+
+### Scope and status
+
+- Request: write `forcingAlvelius.cu` as a separate generator. Proposed future
+  commit subject: `Add a standalone Alvelius spectral-force generator`.
+- Added `src/forcingAlvelius.cu`, public `forcingAlvelius.h`, portable mathematical
+  core `forcingAlveliusCore.h`, and independent CPU/CUDA tests. Existing solver
+  files, CMakeLists.txt, run.conf, Git state and unrelated work were preserved.
+- This is an isolated isotropic generator. It is NOT linked into hitMPI,
+  selected by run.conf, or called by RK2/RK3. It does not apply a force to a
+  velocity/RHS. No simulation behavior has changed and no commit/push was made.
+- Standalone mathematical/device checks passed. Full solver integration and
+  the required N=512 production/ground-truth regression remain PENDING; do not
+  describe this as a validated production Alvelius simulation implementation.
+
+### Mathematics and interface
+
+- Reference: K. Alvelius, Random forcing of three-dimensional homogeneous
+  turbulence (1999), DOI https://doi.org/10.1063/1.870050, equations 6--15 and
+  isotropic polarization choice. The module constructs two orthonormal vectors
+  perpendicular to each nonzero wavevector, chooses random polarization and
+  relative phase, then selects a common phase so Re(u_hat* dot f_hat)=0.
+  An independent random sign avoids a biased choice between the two phases.
+- The isotropic polarization uses g_A=sin(2 phi), g_B=cos(2 phi). Rest states
+  and exactly degenerate phase constraints use an unconstrained random phase.
+- The radial shape is Gaussian with STANDARD DEVIATION sigma:
+  exp(-0.5*((|k|-k_peak)/sigma)^2). Per-mode weights include 1/|k|^2 and are
+  normalized by their exact discrete RFFT-weighted sum, using stable log weights.
+  This samples the radial spectrum on the finite lattice; it is not an exact
+  prescribed budget for each integer-binned shell. Sigma differs from the
+  paper's Gaussian denominator c by c=2*sigma^2.
+- Scientific parameters have no implicit defaults: k_min, k_max, k_peak, sigma,
+  power and uint64 seed must all be supplied. Band is k_min <= |k| < k_max,
+  always excluding zero; k_max <= floor(sqrt(2)*N/3). Grid/slab, finite values,
+  power >=0, positive width, peak in band and nonempty resolved support are checked.
+  No runtime config parser or selectable compile feature was added.
+- For unnormalised solver Fourier coefficients the mode amplitude is
+  N^3*sqrt(2*power*fraction/dt), with sum(weight*fraction)=1 and RFFT weight
+  1 at kz=0, 2 in the interior. The forced band excludes Nyquist modes.
+  Thus the force-only Euler increment has input power
+  <u.f> + dt/2*<|f|^2> = power, up to numerical precision. This identity is NOT
+  a derivation or guarantee of the current solver's RK3 discrete power input.
+- Philox4x32-10 is implemented independently from the counter algorithm of
+  Salmon et al. (SC11), with published Random123 known-answer tests:
+  https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors .
+  Counter contains canonical global FFT-mode ID and the full 64-bit timestep;
+  seed is the key. There is no mutable RNG state, MPI-rank seed, cuRAND dependency,
+  or step-counter multiplication/overflow. Grid size is part of the FFT-mode ID;
+  cross-resolution identity is not promised.
+- For stored kz=0 pairs, velocity and mode are mapped to one canonical partner,
+  sampled with the same counter, and conjugated back. INPUT HERMITIAN SYMMETRY
+  IS A PRECONDITION. The module cannot verify/repair a distributed input field's
+  conjugate partners without additional communication. Integration must ensure
+  valid initial and stage fields. Force pairs are exact conjugates for valid input.
+- API in namespace hit_alvelius: create -> generate -> device_modes/device_values
+  -> copy_status_async -> destroy. It uses raw float2 component pointers, not
+  either duplicated solver configuration/vectorField declaration. Slab indexing
+  is ((local_kx*N)+ky)*(N/2+1)+kz and input must be unshifted Fourier data.
+- create allocates compact local mode descriptors, reusable force values and one
+  status word. generate queues one status reset and a mode kernel on the caller's
+  stream, with no per-step allocation/free, FFT, MPI reduction or hidden host
+  synchronization. Caller must order consumption and check asynchronous status;
+  a successful enqueue alone does not validate device data.
+- NaN/Inf velocities and overflow/all-subnormal nonzero float forces set explicit
+  status bits and write NaNs instead of silently dropping power. Invalid dt is a
+  host-side error. Zero requested power produces zero force. Empty local slabs
+  are valid. destroy clears the handle, supports null cleanup and reports CUDA
+  release errors; creation exceptions release already allocated buffers.
+
+### Standalone validation and provenance
+
+- Local evidence: `runs/alvelius-generator-side-20261103/`; remote isolated
+  directory `/work/scratch/jw75jula/hit-alvelius-generator-side-20261103`.
+  Existing simulation runs/jobs and all ground-truth files were untouched.
+- Modules: gcc/11.5.0-z7mc, cuda/12.9.1-rccb, openmpi/4.1.8-6xzv. CPU:
+  g++ -std=c++11 -O2 -Wall -Wextra -Isrc. CUDA:
+  nvcc -std=c++11 -O3 -arch=sm_70 -DOMPI_SKIP_MPICXX=1 -Isrc,
+  with MPI include/library paths from mpic++ --showme. The independent generator
+  itself does not depend on MPI; only the partition tests do.
+- Commands in saved build.sh/test.sh: build/run CPU N=32 first; then CUDA N=32
+  at 1,2,4 ranks; only after these succeed, CPU N=512 and CUDA N=512 at 2 ranks.
+  Tests use explicit Parameters fixtures in saved source, not active run.conf.
+- Initial V100 test job 55888110 was cancelled while pending by this side task
+  and resubmitted for any NVIDIA GPU, since this is correctness, not timing.
+  No unrelated job was inspected or cancelled. Initial device tests 55888231
+  passed; final targeted extension 55888405 COMPLETED in 13 s on gaqc0003,
+  one NVIDIA A100-PCIE-40GB, four CPUs and 16 GB host memory. Multiple MPI ranks
+  share the allocated GPU. The sm_70/PTX build ran on this A100; no V100-specific
+  performance or timing claim is made.
+- CPU checks: three published Philox known-answer vectors; bands [1,2), [1,3),
+  [1,4), [1,8), [1,15); solenoidal and velocity-force constraints; exact conjugate
+  partners; dt scaling; seed/high-step-bit changes; exact partition reproducibility;
+  empty slabs; invalid/empty/numerically unresolved support; and ensemble
+  polarization covariance. Largest N=32 band power error 1.49e-14 and normalized
+  orthogonality residual 2.99e-16.
+- Device checks: dt=0.003, 0.012, 0.0001; force-only power tolerance 3e-7,
+  total <u.f> tolerance 5e-6, normalized per-mode divergence/orthogonality 2e-7.
+  Across final tests maximum power error 1.01605977e-8, divergence 2.77424637e-8,
+  normalized orthogonality 3.07223978e-8, total correlation 3.87740818e-6.
+  These finite residuals reflect float storage; do not claim exact zero work
+  after rounding or at arbitrarily smaller dt.
+- Added targeted checks for the zero-velocity fallback and multi-block generation
+  with band [1,8): maximum power error from rest 1.40207557e-9. Zero power is
+  checked for exactly zero coefficients; NaN input and overflowing/underflowing
+  forces must report errors; status reset, empty slabs, buffer reuse, cleanup,
+  generator recreation and a device Philox known-answer vector also pass.
+- Offline raw-byte comparisons verify the complete default-band force coefficients
+  are identical across the N=32 1/2/4-rank partitions. Stored conjugate partners
+  match exactly at N=32 and N=512. Tests write only small mode snapshots.
+- validation-artifacts.tar.gz retains sources, build scripts/logs, device logs,
+  hardware/allocation/modules, input fixtures in test source, executable/source
+  hashes and snapshots. All five current source/test files were checked against
+  the tested archive. These artifacts remain ignored by Git.
+
+### Remaining integration work at the standalone-generator stage
+
+The integration items below describe the 2026-11-03 status. The 2026-11-05 entry
+records the subsequent implementation and solver validation; long statistical
+validation and the separate random phase-shift change remain deferred.
+
+- Add validated runtime method/parameters and compile the module into the solver;
+  choose method-specific initialization, application, diagnostics and cleanup.
+- Derive and test coupling to the actual accepted dt and RK stages, including
+  phase shifts; remove the old Cf contribution only for this method. The module
+  deliberately supplies no naive RK application or rescaling shortcut.
+- Replace the old CFL/Cf bound and Cf*forced_power budget for this method;
+  measure actual discrete injected energy, preserve viscosity intentionally,
+  and define restart metadata/seed/step policy. RNG recreation tests are not
+  a solver checkpoint/restart validation.
+- Attribute integrated work to the existing forcing CPU/GPU timing regions;
+  preserve timing-disabled zero instrumentation overhead and measure performance.
+- Run the full prescribed N=32 then N=512 simulation routine after wiring it.
+  Retain the original method for exact ground-truth regression; Alvelius's new
+  trajectory needs its own power/symmetry/incompressibility checks and longer
+  statistical validation. Neither production integration nor stationarity,
+  full-flow isotropy, RK3 stochastic order or simulation speed has been validated.
+
+
 ## Add direct Hermitian pair projection (2026-11-06)
 
 - Commit subject: `Add direct Hermitian pair projection` (forcing split, change 6).
@@ -826,3 +965,64 @@ allocation traces and `artifacts.tar.gz` in the evidence directory above.
 - No forcing generator/integrator changes or run directories belong to this
   commit. No long trajectory beyond the first-50 regression window was used to
   reject the change; the 1000-step schedule was tested with copied checkpoints.
+
+## Add a standalone Alvelius spectral-force generator (validated split, 2026-11-06)
+
+- Commit subject: `Add a standalone Alvelius spectral-force generator` (change 1
+  of the agreed forcing split), based on `dde5d20`. The earlier side-conversation
+  entry records historical standalone work; this entry records the fresh required
+  solver regression performed for this commit.
+- Add the portable mathematical core, compact CUDA generator and independent
+  CPU/device/partition tests. This version generates force coefficients only;
+  it is not linked into hitMPI, selected in run.conf, or applied to an RK RHS.
+  Normal simulation behavior remains negative damping with the committed
+  symmetry choices. No phase-shift changes are included.
+- Build the standalone targets through the existing `HIT_BUILD_STATISTICS_TESTS`
+  switch; no new source-only compile option. The CUDA-only MPI test explicitly
+  uses the C++ linker language so the MPI compiler wrapper supplies its libraries.
+- Independent checks cover Philox known answers, transverse polarization,
+  Hermitian partners, velocity-force constraints, power/dt scaling, partition
+  independence, rest states, zero power, empty slabs, invalid/nonfinite and
+  unrepresentable samples, status reset, buffer reuse and cleanup. N=32 uses
+  1/2/4 MPI ranks and exact raw-byte partition comparison; N=512 uses two ranks.
+  Maximum reported device errors: power 1.01605977e-08,
+  correlation 3.87740818e-06, normalized divergence
+  2.77424637e-08, normalized orthogonality 3.07223978e-08;
+  test tolerances remain 3e-7 / 5e-6 / 2e-7 / 2e-7 respectively.
+- AGENTS.md order: N=32 smoke job `56013910` COMPLETED in 12 s before the N=512
+  build/run; N=512 job `56014398` COMPLETED in 3:32. Both used one `gvqc0002`
+  node, two V100 GPUs, two compute ranks (1/2/4-rank standalone correctness
+  fixtures share those GPUs), six CPUs/rank, `HIT_IO_RANKS=0`, OMP threads 1,
+  `mpirun --bind-to none`; oversubscription is explicit for partition fixtures.
+- CMake Release, CUDA architecture 70, `HIT_BUILD_STATISTICS_TESTS=ON`, NVTX off;
+  modules loaded: gcc/11.5.0-z7mc, cuda/12.9.1-rccb, openmpi/4.1.8-6xzv and
+  openmpi/4.1.8-6xzvfyp/hdf5/1.14.6-kega. Resolved compiler/library paths and flags
+  are retained in the build logs and CMake caches. N=32 timing-on/off/GPU-event
+  builds each ran 20 steps; the legacy compatibility case also ran 20 steps.
+  N=512 uses the current production N=512, RES=2, CFL=0.5, forcing_kf=2,
+  50 additional steps, time=0.1, statistics/spectra/budget cadence 5, 256 probes
+  every step and warmup 10. The original-input ground-truth case uses scalar
+  cadence 1; NVTX remains disabled.
+- N=32 and N=512 direct-mode scalar/budget CSVs, complete final velocity state,
+  clock/nu/counter and all probe datasets exactly reproduce the previously
+  validated `dde5d20` snapshot. Spectra pass rtol=1e-12, atol=1e-14; maximum
+  observed N=512 difference is 1.734723475976807e-18. Legacy N=32 also reproduces
+  the prior validated legacy case exactly apart from permitted spectrum sums.
+- Against read-only, previously SHA256-verified cluster copies of
+  `gound_truth/run-55580608/output`, first-50 scalar and budget column strings
+  (including matching initial NaNs) and every probe sample are exact; spectra
+  pass rtol=1e-12, atol=1e-14. HDF5 comparisons require dataset equality rather
+  than whole-container byte identity. No new timestep timing instrumentation or
+  performance claim is introduced by an unlinked standalone generator.
+- Evidence: `runs/forcing-split-20261106/one` and
+  `/work/scratch/jw75jula/hit-forcing-split-20261106/one`; matching source SHA256
+  manifests, binary hashes, compile logs, configurations, process timings and
+  summaries are preserved in the local evidence archive. Commands:
+  `bash env.sh one build32`; `sbatch --wait job.sh one smoke`; only after passing,
+  `bash env.sh one build512`; `sbatch --wait job.sh one production`.
+  Standalone commands: `forcing_alvelius_core_test N`,
+  `mpirun --bind-to none -np R forcing_alvelius_cuda_test N PREFIX`, then
+  `python3 tests/forcing_alvelius_partition_test.py` in the result directory.
+- Limitations: this is generator/unchanged-solver validation, not integrated
+  Alvelius dynamics, long-run stationarity or a V100 speedup benchmark. Run
+  folders and unrelated working changes are excluded from the commit.
