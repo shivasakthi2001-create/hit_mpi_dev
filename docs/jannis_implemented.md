@@ -729,3 +729,100 @@ allocation traces and `artifacts.tar.gz` in the evidence directory above.
 - Limitations: this commit does not move the first correction ahead of fresh-run
   diagnostics, alter forcing, persist diagnostic restart histories, or establish
   a statistically robust timestep speedup. No run directories are committed.
+
+## Repair fresh fields before integration (2026-11-06)
+
+- Commit subject: `Repair fresh fields before integration` (forcing split,
+  change 7), following `c1893fc` / `Add direct Hermitian pair projection`.
+- In direct mode, fresh fields are repaired after loading, reduced-u recovery
+  when applicable, dealiasing and divergence-free projection. This precedes
+  the first sampled statistics, forcing coefficient and RK stage. Remove the
+  redundant completed-step-1 repair; periodic repair now follows completed
+  absolute steps 1000, 2000, etc., including resumed runs. Legacy retains its
+  existing startup and post-step-1/1001 schedule for regression compatibility.
+- Full-checkpoint continuation is read-only: exchange the saved kz=0 plane and
+  check its global relative Hermitian L2 defect (limit 2e-5), aborting on invalid
+  or nonfinite symmetry instead of silently repairing the saved field. Wait for
+  the received H2D plane on compute_stream before inspecting it on the CPU.
+  This readiness wait is required for correctness, not solely for timing.
+- No additional FFT or full-volume GPU allocation is introduced; repair and
+  inspection reuse change 6's plane workspace. Checkpoint inspection temporarily
+  holds CPU copies of the packed original/partner planes and row maps.
+- Validation order: N=32 smoke passed first (job `56006584`, 31 s), followed by
+  N=512 first-50-step production/restart cases (job `56006768`). All three timing
+  builds (on/off/GPU events) and both symmetry selectors compiled and completed.
+  N=32 used 20 steps plus independent startup/restart fixtures. N=512 used the
+  same N=512, RES=2, CFL=0.5, forcing_kf=2, max_steps=50, time=0.1, diagnostics
+  cadence 5, 256 probes every step, and warmup 10 as change 6.
+- Identical build/layout controls to change 6: CMake Release, CUDA architecture
+  70, `HIT_BUILD_STATISTICS_TESTS=ON`, NVTX off; the recorded gcc 11.5/CUDA 12.9.1/
+  OpenMPI 4.1.8/HDF5 1.14.6 modules; one `gvqc0002` node, two V100 GPUs, two
+  compute ranks, six CPUs/rank, `mpirun --bind-to none -np 2`, `HIT_IO_RANKS=0`
+  and `OMP_NUM_THREADS=1`. Full-component smoke inputs and the production reduced
+  input both passed their fresh-start paths. Full checkpoints were used for
+  exact restart tests; reduced warm-restart accuracy was not expanded here.
+- Startup repair matches an independent NumPy original-pair projection exactly
+  at N=32 with 1/2/4 ranks, with zero kz=0 symmetry defect and empty Nyquist plane.
+  The full-field fixture also passes at N=512, including CUDA-aware MPI, unchanged
+  interior modes and idempotence. Missing/invalid selector handling was checked.
+- N=32 full continuation 6 versus 3+3 steps and N=512 50 versus 25+25 reproduce
+  all saved velocity coefficients, clock, viscosity and counter exactly.
+  Instantaneous flow/budget columns and every concatenated probe dataset are
+  exact. Restart spectrum maximum differences are 5.048709793414476e-29 (N=32)
+  and 8.673617379884035e-19 (N=512), within rtol=1e-12 and atol=1e-14.
+  The N=512 resumed checkpoint defect was 1.2252043098635822e-8, below 2e-5.
+- Boundary fixtures copy their own small checkpoints and set counters to 998,
+  999 and 1000: repair fires exactly on completed step 1000, with no first-step
+  or step-1001 repetition. An intentionally corrupted copied checkpoint aborts
+  with the Hermitian error. Tests cover host timing and GPU-event builds.
+- Legacy first-50 scalar/budget columns and every probe sample exactly match
+  SHA256-verified read-only copies of `gound_truth/run-55580608/output`; spectra
+  pass rtol=1e-12, atol=1e-14. Direct-mode scalar/budget CSVs, full velocity state
+  and probe datasets exactly match the previously validated combined direct
+  implementation under `hit-alvelius-integration-20261105/cases/direct512-on`;
+  its spectrum maximum difference is 8.673617379884035e-19. Timing variants also
+  agree exactly for scalar/budget/state/probes and within that spectrum bound.
+- Startup intentionally changes the first spectral statistics for the known
+  non-Hermitian production input: initial TKE is 2.24320422241500950 after repair
+  versus 2.35071327113387252 before repair. This is not a bitwise-preserving
+  change of the direct startup trajectory; the legacy compatibility regression
+  remains exact.
+- Existing baseline checkpoint limitation, measured rather than hidden: sampled
+  integration histories are not stored in `611c27d`/`c1893fc` checkpoints. Thus
+  accumulated turnovers and cumulative budget totals reset on resume, and the
+  first resumed budget derivative/residual is undefined. Maximum turnover
+  offsets were 0.020118883315709664 (N=32) and 0.0033673239689598596 (N=512).
+  N=512 cumulative input/dissipation/residual offsets were 0.0032746779327091718,
+  0.00578126293456767 and 7.457429678316141e-6. Instantaneous values remain exact;
+  full per-column differences and validity counts are in restart-output summaries.
+  History persistence belongs to the unfinished forcing/checkpoint work and is
+  deliberately not included in these symmetry commits.
+- N=512 mean wall step after warmup, direct on/off/GPU-event:
+  1.874435 / 1.824470 / 1.8818475 s (apparent timing overhead +2.739% / +3.145%).
+  Legacy: 1.8730775 / 1.8798425 / 1.8759875 s (-0.360% / -0.205%). These single
+  sequential samples do not establish a robust performance change. A warm N=32
+  boundary repair measured maximum total 0.08789 ms (rank 0), MPI 0.021783 ms
+  (rank 1), D2H 0.007136 ms, H2D 0.010816 ms and GPU-kernel mean-call 0.012032 ms
+  (rank 0); overlapping regions are not additive.
+  The preceding wall-step overhead estimates use rounded rank-zero console
+  samples. Communicator-wide rk_step maxima from the timing CSVs are:
+  legacy/on: 1873.101800 ms/call (rank 1);
+  legacy/gpu: 1876.029390 ms/call (rank 1);
+  direct/on: 1874.458670 ms/call (rank 1);
+  direct/gpu: 1881.868490 ms/call (rank 1). These maximum-rank measurements accompany the console
+  controls; the latter alone do not establish a performance change.
+- Reproduction: isolated `seven` snapshot, matching local/cluster source SHA256
+  manifests, final source archive and `validation-evidence.tar.gz` under
+  `runs/symmetry-split-20261106/` and the matching Lichtenberg scratch directory.
+  Commands: `bash env.sh seven build32`; `sbatch job.sh seven smoke`; after
+  passing, `bash env.sh seven build512`; `sbatch job.sh seven production`;
+  `bash env.sh seven production --recheck`. The Slurm checker initially failed
+  on matching initial NaNs, as described for change 6; the corrected read-only
+  recheck passed against the completed outputs without changing simulation data.
+  The validation driver also ran `python3 validate.py seven extras` for selector
+  errors and GPU-event boundary timing. Durable tests are
+  `tests/symmetry_reference_test.py`, `tests/symmetry_startup_test.py`, and
+  `tests/symmetry_restart_outputs.py`; their top comments document invocation.
+- No forcing generator/integrator changes or run directories belong to this
+  commit. No long trajectory beyond the first-50 regression window was used to
+  reject the change; the 1000-step schedule was tested with copied checkpoints.

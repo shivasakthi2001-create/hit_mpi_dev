@@ -405,6 +405,8 @@ void starSimulation(void){
 
 		if (restarting) {
 		  read_checkpoint(u,&time,&counter,restart_from_value);
+          // Inspect full continuation; never silently modify saved coefficients.
+          if(directSymmetryEnabled()) validateCheckpointSymmetry(u);
 		} else {
 		  // MPI copy of the configured initial condition to nodes. A combined
 		  // file takes precedence; absent read.file retains legacy U/V/W input.
@@ -448,6 +450,8 @@ void starSimulation(void){
 	if(reduced_initial) recovertFourier(u);
 	dealias(u);
 	projectFourier(u);
+        // Reconstruct/dealias/project before repairing fresh fields.
+        if(directSymmetryEnabled()) directSymmetry(u);
 		}
 
 	//RK integration

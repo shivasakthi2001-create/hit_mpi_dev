@@ -490,9 +490,11 @@ START_RANGE("projFourier",5)
 	  hit_timing_add(HIT_TIMER_PROJECTION,hit_timing_now()-projection_timer,0);
 END_RANGE
 START_RANGE("imposeSymetry",5)
-	if(counter%1000==0){	
-	// Keep the existing first-step cadence while changing only the method.
-	if(directSymmetryEnabled()) directSymmetry(u); else imposeSymetry(u);}
+	// Direct correction follows completed absolute steps 1000, 2000, ... .
+	// Startup handles fresh fields; retain the historical schedule for legacy.
+	if(directSymmetryEnabled()) {
+	  if((counter+1)%1000==0) directSymmetry(u);
+	} else if(counter%1000==0) imposeSymetry(u);
 END_RANGE	
 	counter++;
         counter_in++;

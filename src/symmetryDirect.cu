@@ -136,6 +136,7 @@ static void exchange_and_repair(vectorField u,bool repair) {
     // Full-checkpoint validation is read-only: compare packed originals with
     // their conjugate partners instead of changing the saved continuation state.
     if(!repair) {
+        check(cudaStreamSynchronize(compute_stream),"checkpoint partners ready");
         std::vector<float2> original(size_t(NXSIZE)*NY*3),partners(original.size());
         std::vector<int> sendrows(NXSIZE),recvrows(NXSIZE);
         check(cudaMemcpy(original.data(),work.send,bytes,cudaMemcpyDeviceToHost),"inspect checkpoint plane");
