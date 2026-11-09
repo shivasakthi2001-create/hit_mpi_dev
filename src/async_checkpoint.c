@@ -1,5 +1,8 @@
 #include "turH.h"
 #include "async_checkpoint.h"
+// The writer receives a value snapshot of forcing controls and sampled
+// histories together with each velocity snapshot, even while integration resumes.
+#include "forcing_runtime.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -28,6 +31,9 @@ struct checkpoint_command {
   int nz_complex;
   double time;
   double viscosity;
+  // Match metadata to the captured step, rather than querying live controller
+  // state later on a dedicated writer rank. No device pointers travel here.
+  forcing_record forcing;
   char filename[512];
 };
 
@@ -224,6 +230,8 @@ checkpoint_metrics write_checkpoint_serial(const checkpoint_command &command) {
   write_scalar(file, "time", H5T_NATIVE_DOUBLE, &command.time);
   write_scalar(file, "nu", H5T_NATIVE_DOUBLE, &command.viscosity);
   write_scalar(file, "n_file", H5T_NATIVE_UINT, &step);
+  // Persist forcing seed/settings and sampled histories from this command.
+  forcing_write_metadata(file,command.forcing);
   check_hdf5(H5Fclose(file), "close asynchronous checkpoint file");
   if (rename(temporary.c_str(), command.filename) != 0)
     fail("publish asynchronous checkpoint file");
@@ -386,6 +394,8 @@ checkpoint_metrics write_checkpoint_parallel(const checkpoint_command &command) 
   write_parallel_scalar(file, "nu", H5T_NATIVE_DOUBLE, &command.viscosity,
                         io_rank);
   write_parallel_scalar(file, "n_file", H5T_NATIVE_UINT, &step, io_rank);
+  // Persist forcing seed/settings and sampled histories from this command.
+  forcing_write_metadata(file,command.forcing);
   check_hdf5(H5Fclose(file), "close parallel asynchronous checkpoint file");
   if (MPI_Barrier(IO_COMM) != MPI_SUCCESS)
     fail("coordinate parallel checkpoint close");
@@ -502,6 +512,8 @@ void async_checkpoint_submit(float2 *u, float2 *v, float2 *w, int step,
   command.nz_complex = NZ;
   command.time = time;
   command.viscosity = 1.0 / REYNOLDS;
+  // Capture metadata with the velocity buffer before compute can advance.
+  command.forcing = forcing_snapshot();
   const size_t directory_length = strlen(directory);
   const char *separator = directory_length && directory[directory_length - 1] != '/' &&
                                   directory[directory_length - 1] != '\\' ? "/" : "";

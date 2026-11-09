@@ -36,6 +36,7 @@ set(HIT_RES "${_hit_res_default}" CACHE STRING "Domain resolution (RES macro)")
 
 set(HIT_CPU_SOURCES
     src/runtime_parameters.c
+    src/forcing_runtime.c
     src/async_checkpoint.c
     src/calcT.c
     src/check.c
@@ -209,4 +210,10 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_link_libraries(forcing_alvelius_cuda_test PRIVATE MPI::MPI_CXX CUDA::cudart)
     # Use the MPI C++ wrapper even though this target contains only CUDA sources.
     set_target_properties(forcing_alvelius_cuda_test PROPERTIES LINKER_LANGUAGE CXX)
+endif()
+
+if(HIT_BUILD_STATISTICS_TESTS)
+    add_executable(forcing_metadata_fixture tests/forcing_metadata_fixture.cpp)
+    target_include_directories(forcing_metadata_fixture PRIVATE ${HDF5_INCLUDE_DIRS})
+    target_link_libraries(forcing_metadata_fixture PRIVATE ${HDF5_LIBRARIES})
 endif()

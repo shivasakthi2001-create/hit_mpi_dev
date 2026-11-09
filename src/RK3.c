@@ -1,6 +1,7 @@
 
 #include "turH.h"
 #include "symmetry.h"
+#include "forcing_runtime.h"
 #include "async_checkpoint.h"
 #include <errno.h>
 #include <limits.h>
@@ -311,6 +312,8 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
     flow_statistics stats;
     turnover_history turnovers = {};
     budget_history budget = {};
+    // Restore the last sample and integrals for unchanged full continuation.
+    forcing_restore_histories(&budget,&turnovers);
     FILE *budget_file = open_energy_budget(config);
     prepare_statistics_workspace(config->stats_every > 0 || config->budget_enabled,
                                  config->spectrum_enabled ? energy_spectrum_bins() : 0,
@@ -406,6 +409,8 @@ END_RANGE
         fprintf(stderr,"Remaining simulation time is too small for a float timestep\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+    // Freeze sampled histories before any checkpoint captures this step.
+    forcing_capture_histories(&budget,&turnovers);
     diagnostics_timer=hit_timing_active() ? hit_timing_now() : 0.0;
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
     write_probes(probes, counter, time_elapsed, dt);

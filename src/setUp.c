@@ -1,6 +1,7 @@
 #include "turH.h"
 #include "symmetry.h"
 #include "runtime_parameters.h"
+#include "forcing_runtime.h"
 #include "async_checkpoint.h"
 
 char host_name[MPI_MAX_PROCESSOR_NAME];
@@ -212,6 +213,7 @@ void starSimulation(void){
     }
 
     configureSymmetry(&config);
+    forcing_configure(&config);
 
     // Communication variants are runtime choices so one executable can compare
     // host-staged, GPU-direct, blocking, and nonblocking FFT exchanges.
@@ -407,7 +409,8 @@ void starSimulation(void){
 		bool reduced_initial = false;
 
 		if (restarting) {
-		  read_checkpoint(u,&time,&counter,restart_from_value);
+		  forcing_read_metadata(restart_from_value);
+          read_checkpoint(u,&time,&counter,restart_from_value);
           // Inspect full continuation; never silently modify saved coefficients.
           if(directSymmetryEnabled()) validateCheckpointSymmetry(u);
 		} else {
@@ -456,6 +459,8 @@ void starSimulation(void){
         // Reconstruct/dealias/project before repairing fresh fields.
         if(directSymmetryEnabled()) directSymmetry(u);
 		}
+
+    forcing_provenance(&case_config,restart_from_value);
 
 	//RK integration
 

@@ -1,5 +1,8 @@
 
 #include "turH.h"
+// Combined full/reduced velocity outputs also carry the forcing metadata needed
+// to continue a recorded experiment; asynchronous writers use the same schema.
+#include "forcing_runtime.h"
 
 int chxyz2yzx(double *x, double *y, int Nx, int Ny, int Nz,
 	      int rank, int size){
@@ -848,6 +851,8 @@ static int wrte_parallel_float_state(char *filename, vectorField u, double time,
   H5Err = H5Sclose(dspaceid_nu);
   if(reduced) H5Err = H5Sclose(dspaceid_u);
 
+  // Keep final fields and synchronous checkpoints self-describing for restart.
+  forcing_write_metadata(fileid,forcing_snapshot());
   H5Err = H5Fclose(fileid);
   
   }

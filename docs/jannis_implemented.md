@@ -1077,3 +1077,64 @@ validation and the separate random phase-shift change remain deferred.
   Builders serialize through .build.lock and tests run copied per-stage binaries.
   All smoke/production assertions passed. No run directories or ground truth
   belong to this commit; Jannis's work is recorded here, not in Paul's file.
+
+## Preserve forcing metadata and diagnostic histories in checkpoints (change 3; recorded 2026-11-09)
+
+- Commit subject: `Preserve forcing metadata and diagnostic histories in checkpoints`. Isolated snapshot `three`;
+  source SHA256 matches the completed cluster build/test snapshot.
+- Store version-1 forcing settings and sampled budget/turnover histories as a
+  named scalar HDF5 compound record in full/reduced final outputs and synchronous
+  and asynchronous checkpoints. Capture plain values with each async command;
+  dedicated writers do not consult subsequently mutated live histories.
+- Restore the preceding sample and accumulations for an unchanged continuation.
+  This fixes the diagnostic-history reset observed during the symmetry-only
+  restart tests. This intermediate snapshot integrates negative damping only
+  and rejects changed settings; the following policy change permits new experiments.
+- Before H5Dread require a scalar compound record, every required named member,
+  correct numeric class/width/precision/signedness and history array lengths 8/3.
+  Validate supported settings, flags and finite histories. Missing metadata is
+  explicitly a legacy/new accumulation segment, with a warning.
+- N=32 6 versus 3+3 steps and N=512 50 versus 25+25 reproduce complete velocity,
+  clock/nu/counter, forcing metadata and every scalar/budget history exactly.
+  Concatenated probe datasets are exact; spectra pass the recorded tolerance.
+  N=32 one/two dedicated I/O-rank cases reproduce the final state/metadata exactly.
+- Negative fixtures reject missing seed, multiple array records, wrong seed type,
+  short budget array, unsupported version, invalid initialization flag and NaN
+  history. Strict changed-power/cutoff rejection and legacy restart also pass.
+  Fixtures modify copies of generated checkpoints; ground truth is read-only.
+- No full-volume GPU storage is added; metadata is host state and a small HDF5
+  record. Reduced output still has its existing approximate velocity semantics;
+  exact restart claims here concern full checkpoints.
+- Validation executed on 2026-11-06 in AGENTS.md order: N=32 smoke `56015536`
+  COMPLETED (29 s), followed by N=512 production `56018580` COMPLETED (5:44).
+  Smoke: gboe0007, one RTX6000 GPU shared by two compute ranks, one CPU/rank,
+  4000 MiB/CPU. Partition and I/O correctness fixtures oversubscribe explicitly.
+  An unchanged committed baseline ran on the same allocation; no cross-device
+  exact-FFT assumption is made. Optional OpenIB device-init warnings were logged;
+  successful intranode transport completed all MPI tests, not a network benchmark.
+- Production: gvqc0002, two V100 GPUs, two compute ranks, six CPUs/rank,
+  3800 MiB/CPU, `mpirun --bind-to none`, HIT_IO_RANKS=0 and OMP_NUM_THREADS=1.
+  N=512, RES=2, CFL=0.5, forcing_kf=2, max_steps=50, time=0.1, scalar/spectrum/
+  budget cadence 5, 256 probes every step and timing warmup 10. Ground-truth run
+  additionally uses original full ISO512 inputs and scalar cadence 1.
+- CMake Release, CUDA architecture 70, HIT_BUILD_STATISTICS_TESTS=ON, NVTX off.
+  N=32 on/off/GPU-event variants compile and run. N=512 uses host timing for
+  changes 2-4 and all three variants for change 5. Modules: gcc/11.5.0-z7mc,
+  cuda/12.9.1-rccb, openmpi/4.1.8-6xzv and its HDF5/1.14.6-kega module.
+  Per-stage configurations/build logs/manifests describe actual builds; shared
+  CMake cache copies taken at collection describe the final cache only.
+- Default direct-mode scalar/budget CSVs, full state and probes exactly reproduce
+  the prior symmetry baseline. Maximum production spectrum difference from that
+  baseline is 1.7347234759768071e-18; tolerance rtol=1e-12, atol=1e-14.
+  First-50 legacy scalar/budget column strings and every probe sample match the
+  read-only `gound_truth/run-55580608/output` copies exactly; spectra pass that
+  same tolerance. Matching initial undefined budget NaNs compare as strings.
+  HDF5 equality is per-dataset, not whole-container byte identity.
+- Reproduction/evidence: `runs/forcing-split-20261106/` locally and
+  `/work/scratch/jw75jula/hit-forcing-split-20261106` remotely contain snapshot
+  `three`, source/binary hashes, configs, logs and comparison summaries.
+  `bash env.sh three build32`; `sbatch ... job.sh three smoke`; after COMPLETED
+  plus its PASSED marker, `bash env.sh three build512`; `sbatch ... job.sh three production`.
+  Builders serialize through .build.lock and tests run copied per-stage binaries.
+  All smoke/production assertions passed. No run directories or ground truth
+  belong to this commit; Jannis's work is recorded here, not in Paul's file.
