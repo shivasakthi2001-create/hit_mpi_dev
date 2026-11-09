@@ -1,5 +1,8 @@
 // Independent CPU reference for every supported N=32 cutoff, including modes
 // on the strict boundary, all signs, slab boundaries, and a nonzero mean.
+// Small-grid legacy regression: the independent CPU sum visits the full local
+// spectrum, rather than reproducing either compact CUDA indexing scheme. This
+// checks negative-damping normalization while Alvelius remains a separate path.
 static void verify_forcing_cutoffs(vectorField u, vectorField work, vectorField rhs) {
     const size_t count=(size_t)NXSIZE*NY*NZ;
     const double n3=(double)N*N*N;
@@ -34,6 +37,8 @@ static void verify_forcing_cutoffs(vectorField u, vectorField work, vectorField 
             }
         }
         MPI_Allreduce(&local,&expected,1,MPI_DOUBLE,MPI_SUM,COMPUTE_COMM);
+        // The coefficient must inject the requested power for precisely this
+        // discrete band, including boundary exclusions and FFT multiplicities.
         const float cf=caclCf(u,AUX,kf,&config);
         const double coefficient_error=fabs(cf/(ENERGY_IN/expected)-1.0);
         max_coefficient_error=fmax(max_coefficient_error,coefficient_error);
@@ -44,6 +49,8 @@ static void verify_forcing_cutoffs(vectorField u, vectorField work, vectorField 
         require(fabs(stats.forced_power-expected)<1.e-11*expected,"budget and forcing band differ");
         require(budget_error<2.e-6*ENERGY_IN,"forcing power does not equal ENERGY_IN");
         const float dt=.01f,coefficient=.7f,reynolds=100.0f;
+        // A fixed nonzero Cf makes wrong mode membership visible even when a
+        // large-band normalized coefficient would be too small to distinguish.
         RK3_step_1(u,work,rhs,reynolds,dt,coefficient,kf,0);
         cudaCheck(cudaStreamSynchronize(compute_stream),"forcing RK ready");
         for(int c=0;c<3;++c) {

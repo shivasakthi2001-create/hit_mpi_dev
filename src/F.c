@@ -126,7 +126,10 @@ END_RANGE
 
         dtc=cfl/((N/3.0f)*c);
         dtv=cfl*REYNOLDS/((N/3.0f)*(N/3.0f));
-        dtf=cfl/Cf;
+        // Cf is a growth rate only for enabled negative damping. Alvelius and
+        // disabled forcing pass zero, leaving advective/viscous limits active.
+        // At rest the zero advective rate gives dtc=inf and dtv remains finite.
+        dtf=Cf>0.0f ? cfl/Cf : INFINITY;
 
         if(RANK == 0 /*&& counter%10==0*/){
         printf("\nVmax=( %3.8f, %3.8f, %3.8f )\n",umax[0]/N3,umax[1]/N3,umax[2]/N3);

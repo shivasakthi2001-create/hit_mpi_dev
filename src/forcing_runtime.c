@@ -1,22 +1,56 @@
 #include "turH.h"
 #include "forcing_runtime.h"
 #include <cmath>
-#include "symmetry.h"
+#include "runtime_parameters.h"
+#include "forcingAlvelius.h"
 #include <cstring>
-#include <string>
-#include <vector>
 #include <cstdlib>
 #include <cerrno>
+#include <random>
+#include <limits>
+#include <vector>
 #include <sys/stat.h>
 
+// Host controller for the selected forcing method. The CUDA generator owns only
+// compact mode data; this layer owns configuration, accepted-step scheduling,
+// sampled diagnostics and the forcing state carried by solver checkpoints.
 namespace {
+// current describes this invocation; saved is the parent checkpoint record.
+// A changed experiment keeps absolute time/step but starts new sampled histories.
 forcing_record current={},saved={};
 bool configured=false,have_saved=false,new_experiment=false;
+hit_alvelius::Generator *generator=nullptr;
+// Pinned host destinations allow stream-ordered status/power D2H copies.
+// ready is reused only after the previous force has finished being consumed.
+unsigned int *status=nullptr;
+double *local_power=nullptr;
+cudaEvent_t ready=nullptr;
+bool power_pending=false;
+unsigned long long generated_step=0;
+// Abort the whole world, including dedicated checkpoint writers, so no peer
+// remains blocked in a collective after a forcing failure.
 void fail(const char *message) {
     fprintf(stderr,"ERROR: forcing rank %d: %s\n",RANK,message);
     MPI_Abort(MPI_COMM_WORLD,1);abort();
 }
+// Enqueue/completion errors are distinct from the generator numerical bitmask.
+void cuda_ok(cudaError_t error,const char *message) {
+    if(error!=cudaSuccess) {fprintf(stderr,"CUDA forcing rank %d step %llu: %s: %s\n",RANK,generated_step,message,cudaGetErrorString(error));fail(message);}
+}
+// Missing optional controls use the documented compatibility default; present
+// values must be numeric and finite instead of silently falling back.
+double number(config_t *cfg,const char *key,double fallback) {
+    config_setting_t *v=config_lookup(cfg,key);if(!v) return fallback;
+    const int type=config_setting_type(v);
+    if(type!=CONFIG_TYPE_FLOAT && type!=CONFIG_TYPE_INT && type!=CONFIG_TYPE_INT64) fail(key);
+    const double result=type==CONFIG_TYPE_FLOAT ? config_setting_get_float(v) :
+        type==CONFIG_TYPE_INT64 ? double(config_setting_get_int64(v)) : config_setting_get_int(v);
+    if(!std::isfinite(result)) fail(key);return result;
+}
+// Convert HDF5 failures into the same whole-job fatal path as CUDA failures.
 void h5ok(herr_t result) {if(result<0) fail("forcing checkpoint metadata HDF5 failure");}
+// Describe fields by name and C member offset, letting HDF5 convert scalar types
+// rather than treating an in-memory struct (including padding) as file bytes.
 hid_t metadata_type() {
     hid_t t=H5Tcreate(H5T_COMPOUND,sizeof(forcing_record));if(t<0) fail("create forcing metadata type");
 #define MEMBER(name,type) h5ok(H5Tinsert(t,#name,HOFFSET(forcing_record,name),type))
@@ -103,29 +137,158 @@ void protect_new_outputs(const case_config_t *config,const char *restart) {
             fail("new experiment requires a checkpoint directory separate from its parent");
     }
 }
-// Admissible changed controls start a new experiment, with warnings and fresh
-// histories; file/grid/schema validity checks are still mandatory.
+// Ordinary numeric settings can share this comparison. uint64 seeds are compared
+// separately below, because converting them to double would discard low bits.
 void changed(const char *key,double old_value,double new_value) {
     if(old_value==new_value) return;new_experiment=true;
     if(RANK==0) fprintf(stderr,"WARNING: new experiment: %s changed %.17g -> %.17g\n",key,old_value,new_value);
 }
 }
 
-// Snapshot the currently supported negative-damping controls. Reserved stochastic
-// fields keep the version-1 on-disk layout stable for the later RK3 integration.
-void forcing_configure(config_t *config) {
-    current={};current.version=1;configured=true;
+// Called before CUDA setup. Preserve old configurations with explicit defaults,
+// resolve one seed for all compute ranks, and derive the shared power/viscosity.
+void forcing_configure(config_t *cfg) {
+    configured=true;current={};current.version=1;
     const char *method="negative_damping";
-    if(config_lookup(config,"application.forcing_method") &&
-       (!config_lookup_string(config,"application.forcing_method",&method) || strcmp(method,"negative_damping")))
-        fail("only negative_damping is integrated at this stage");
-    config_setting_t *enabled=config_lookup(config,"application.forcing");
-    if(!enabled || config_setting_type(enabled)!=CONFIG_TYPE_BOOL) fail("application.forcing must be boolean");
+    if(config_lookup(cfg,"application.forcing_method") && !config_lookup_string(cfg,"application.forcing_method",&method)) fail("forcing_method must be a string");
+    if(!strcmp(method,"alvelius")) current.method=1;
+    else if(strcmp(method,"negative_damping")) fail("forcing_method must be negative_damping or alvelius");
+    config_setting_t *enabled=config_lookup(cfg,"application.forcing");
+    if(!enabled || config_setting_type(enabled)!=CONFIG_TYPE_BOOL) fail("application.forcing must be a boolean");
     current.enabled=config_setting_get_bool(enabled);
-    if(!config_lookup_int(config,"application.forcing_kf",&current.forcing_kf)) fail("missing forcing_kf");
-    current.energy_in=double(ENERGY_IN);current.symmetry=directSymmetryEnabled();
-    current.k_max=2;current.k_peak=1.5;current.sigma=.5;current.seed=1000;
+    if(!config_lookup_int(cfg,"application.forcing_kf",&current.forcing_kf)) fail("missing forcing_kf");
+    // Both forcing methods use the same effective float power and viscosity.
+    // energy_in remains positive even when the separate enable flag is false.
+    configureEnergyInput(cfg);
+    current.energy_in=double(ENERGY_IN); // Persist the effective float power.
+    // Alvelius has a fixed inclusive lower radius of 1 and an exclusive upper
+    // radius. Its Gaussian peak/width are different controls from forcing_kf.
+    current.k_max=number(cfg,"application.alvelius.k_max",2);
+    current.k_peak=number(cfg,"application.alvelius.k_peak",1.5);
+    current.sigma=number(cfg,"application.alvelius.sigma",0.5);
+    if(current.k_max<=1 || current.k_max>floor(sqrt(2.0)*N/3) || current.k_peak<1 ||
+       current.k_peak>=current.k_max || current.sigma<=0) fail("invalid Alvelius k_max, k_peak or sigma");
+    // Keep the selector as well as the resolved uint64 value. RANDOM is resolved
+    // at startup; an unchanged RANDOM restart later restores the saved value.
+    current.seed=1000;
+    config_setting_t *seed=config_lookup(cfg,"application.forcing_seed");
+    if(seed) {
+        const int type=config_setting_type(seed);
+        if(type==CONFIG_TYPE_STRING) {
+            const char *text=config_setting_get_string(seed);
+            if(!strcmp(text,"RANDOM")) current.random_seed=1;
+            else {
+                // Decimal strings also represent the upper half of uint64 seeds.
+                if(!text[0]) fail("empty forcing_seed");
+                for(const char *p=text;*p;++p) if(*p<'0' || *p>'9') fail("forcing_seed must be a nonnegative integer, decimal uint64 string or RANDOM");
+                char *end=nullptr;errno=0;current.seed=strtoull(text,&end,10);
+                if(errno==ERANGE || !end || *end) fail("forcing_seed exceeds uint64 range");
+            }
+        } else if(type==CONFIG_TYPE_INT || type==CONFIG_TYPE_INT64) {
+            const long long value=type==CONFIG_TYPE_INT ? config_setting_get_int(seed) : config_setting_get_int64(seed);
+            if(value<0) fail("forcing_seed must be nonnegative");current.seed=(unsigned long long)value;
+        } else fail("forcing_seed must be integer or RANDOM");
+    }
+    // Stage 1 defaults to legacy repair for an uncontaminated old-method regression.
+    // Alvelius always requires the explicit, startup-corrected path.
+    const char *symmetry=current.method ? "direct" : "legacy";
+    if(config_lookup(cfg,"application.symmetry") && !config_lookup_string(cfg,"application.symmetry",&symmetry)) fail("symmetry must be a string");
+    if(!strcmp(symmetry,"direct")) current.symmetry=1;
+    else if(strcmp(symmetry,"legacy")) fail("symmetry must be direct or legacy");
+    if(current.method && !current.symmetry) fail("Alvelius requires symmetry=direct");
+    // Only one rank requests entropy. All ranks receive exactly the same key;
+    // random words within that key are indexed by global mode and absolute step.
+    if(current.random_seed && RANK==0) {
+        try {std::random_device entropy;current.seed=(static_cast<unsigned long long>(entropy())<<32)^entropy();}
+        catch(...) {fail("cannot obtain RANDOM seed entropy");}
+    }
+    mpiCheck(MPI_Bcast(&current.seed,1,MPI_UNSIGNED_LONG_LONG,0,COMPUTE_COMM),"forcing resolved seed");
 }
+// These queries also remain safe before runtime configuration has been read.
+bool forcing_is_alvelius() {return configured && current.method==1;}
+bool forcing_direct_symmetry() {return configured && current.symmetry==1;}
+// After restart reconciliation/startup repair, allocate one reusable generator
+// only for enabled Alvelius forcing. Negative damping needs no such buffers.
+void forcing_start(vectorField u) {
+    if(RANK==0) printf("# Forcing: method=%s enabled=%d energy_in=%.17g nu=%.17g seed=%llu selector=%s symmetry=%s RNG=Philox4x32-10-v1\n",
+        current.method ? "alvelius" : "negative_damping",current.enabled,current.energy_in,1.0/REYNOLDS,current.seed,current.random_seed ? "RANDOM" : "numeric",current.symmetry ? "direct" : "legacy");
+    if(!forcing_is_alvelius() || !current.enabled) return;
+    try {generator=hit_alvelius::create(N,IGLOBAL,NXSIZE,{1,current.k_max,current.k_peak,current.sigma,current.energy_in,current.seed});}
+    catch(const std::exception &e) {fail(e.what());}
+    cuda_ok(cudaMallocHost((void**)&status,sizeof(*status)),"allocate pinned status");
+    cuda_ok(cudaMallocHost((void**)&local_power,sizeof(*local_power)),"allocate pinned production");
+    cuda_ok(cudaEventCreateWithFlags(&ready,cudaEventDisableTiming),"create force-ready event");
+    (void)u;
+}
+// Generate once from the unshifted starting velocity and accepted/clipped dt.
+// Keep the coefficients fixed until all RK current/history uses are complete.
+void forcing_generate(vectorField u,unsigned long long step,double dt,bool budget) {
+    if(!generator) return;generated_step=step;
+    hit_gpu_timing_begin(HIT_TIMER_GPU_FORCE_GENERATION,compute_stream);
+    cuda_ok(hit_alvelius::generate(generator,u.x,u.y,u.z,step,dt,compute_stream),"generate force");
+    hit_gpu_timing_finish(HIT_TIMER_GPU_FORCE_GENERATION,compute_stream);
+    power_pending=budget;
+    // Production is sampled only at the existing budget cadence, using the same
+    // starting state and dt as the generated force (not a later RK velocity).
+    if(budget) {
+        cuda_ok(hit_alvelius::sample_power(generator,u.x,u.y,u.z,dt,local_power,compute_stream),"sample forcing production");
+    }
+    hit_gpu_timing_interval status_interval;
+    hit_gpu_interval_begin(&status_interval,HIT_TIMER_FORCE_STATUS_D2H,compute_stream,sizeof(*status));
+    cuda_ok(hit_alvelius::copy_status_async(generator,status,compute_stream),"copy numerical status");
+    hit_gpu_interval_finish(&status_interval);
+    cuda_ok(cudaEventRecord(ready,compute_stream),"record force ready");
+}
+// Call after a nonlinear RHS has returned to unshifted Fourier coordinates.
+// Each call adds the same coefficients to the newly evaluated RHS; RK weights
+// determine their contribution, rather than repeatedly scaling/redrawing force.
+void forcing_add(vectorField rhs) {
+    if(!generator) return;
+    hit_gpu_timing_begin(HIT_TIMER_GPU_FORCE_APPLICATION,compute_stream);
+    cuda_ok(hit_alvelius::add_rhs(generator,rhs.x,rhs.y,rhs.z,compute_stream),"apply compact force");
+    hit_gpu_timing_finish(HIT_TIMER_GPU_FORCE_APPLICATION,compute_stream);
+}
+// The existing projection kernel ORs full-field nonfinite detections into this
+// flag; nullptr disables that extra check when no Alvelius generator is active.
+unsigned int *forcing_velocity_status() {return hit_alvelius::device_status(generator);}
+// Inspect status only after its stream event completes. This may be used for a
+// sampled budget and again after projection before accepting the completed step.
+// The wait includes preceding queued work, so it is not an isolated force cost.
+void forcing_complete(unsigned long long step) {
+    if(!generator) return;
+    const double start=hit_timing_active() ? hit_timing_now() : 0;
+    // Recopy after projection so nonfinite full-field outputs are caught too.
+    // This stream-specific completion is needed before accepting a timestep.
+    hit_gpu_timing_interval interval;
+    hit_gpu_interval_begin(&interval,HIT_TIMER_FORCE_STATUS_D2H,compute_stream,sizeof(*status));
+    cuda_ok(hit_alvelius::copy_status_async(generator,status,compute_stream),"copy final forcing/velocity status");
+    hit_gpu_interval_finish(&interval);
+    cuda_ok(cudaEventRecord(ready,compute_stream),"record final status ready");
+    cuda_ok(cudaEventSynchronize(ready),"complete forcing/velocity status");
+    if(hit_timing_active()) hit_timing_add(HIT_TIMER_FORCE_STATUS_WAIT,hit_timing_now()-start,0);
+    if(*status) {fprintf(stderr,"ERROR: Alvelius rank %d timestep %llu numerical status=%u\n",RANK,step,*status);fail("invalid velocity or unrepresentable force");}
+}
+// Generation queued a compact local reduction and D2H copy. Make them visible
+// before one scalar compute-communicator sum; no reduction is done per RK stage.
+double forcing_sample_power() {
+    if(!generator) return 0;
+    forcing_complete(generated_step);
+    if(!power_pending) fail("production requested without sample");
+    double result=0;mpiCheck(MPI_Allreduce(local_power,&result,1,MPI_DOUBLE,MPI_SUM,COMPUTE_COMM),"Alvelius sampled production");
+    if(!std::isfinite(result)) fail("nonfinite sampled production");return result;
+}
+// Finish outstanding uses before freeing device/pinned-host buffers and event.
+void forcing_stop() {
+    if(!generator) return;
+    cuda_ok(cudaStreamSynchronize(compute_stream),"finish force uses");
+    cuda_ok(hit_alvelius::destroy(&generator),"release force buffers");
+    cuda_ok(cudaEventDestroy(ready),"release event");
+    cuda_ok(cudaFreeHost(status),"release status");cuda_ok(cudaFreeHost(local_power),"release production");
+    status=nullptr;local_power=nullptr;
+}
+// Snapshot the last sampled state, not an exact per-RK-stage energy integral.
+// budget slots: time, K, input, dissipation, cumulative input/dissipation, initial
+// K, reserved. turnover slots: sample time, inverse turnover time, total turns.
 void forcing_capture_histories(const budget_history *b,const turnover_history *t) {
     current.budget_initialized=b->initialized;current.turnover_initialized=t->initialized;
     const double values[8]={b->time,b->energy,b->input,b->dissipation,b->cumulative_input,b->cumulative_dissipation,b->initial_energy,0};
@@ -200,6 +363,9 @@ void forcing_read_metadata(const char *filename) {
     changed("seed selector",saved.random_seed,current.random_seed);
     if(saved.seed!=current.seed) {new_experiment=true;if(RANK==0) fprintf(stderr,"WARNING: new experiment: forcing_seed changed %llu -> %llu\n",saved.seed,current.seed);}
 }
+// A matching viscosity is immediately compatible. Otherwise permit only the
+// documented energy_in change when old_nu matches the saved/reference power
+// under the same legacy formula; the configured new viscosity stays active.
 bool forcing_restart_viscosity(double old_nu) {
     if(old_nu==1.0/REYNOLDS) return true;
     const float old_power=have_saved ? float(saved.energy_in) : 1.0f;
@@ -209,15 +375,17 @@ bool forcing_restart_viscosity(double old_nu) {
     if(RANK==0) fprintf(stderr,"WARNING: new experiment: viscosity changed %.17g -> %.17g with energy_in\n",old_nu,1.0/REYNOLDS);
     return true;
 }
-// Each invocation records its effective controls and parent before diagnostics
-// are opened; exclusive creation prevents replacing an existing record.
+// Record effective controls, resolved RNG key/counter convention and parentage.
+// Phase shifts are still the separately deferred repeated-seed implementation.
 void forcing_provenance(const case_config_t *config,const char *restart) {
+    const char *path=config->statfile;
     if(RANK!=0 || !configured) return;
+    ensure_output_parent(path);
     if(new_experiment) protect_new_outputs(config,restart);
-    const std::string name=std::string(config->statfile)+".forcing.txt";
-    ensure_output_parent(name.c_str());
+    const std::string name=std::string(path)+".forcing.txt";
     FILE *file=fopen(name.c_str(),"wx");if(!file) fail("forcing provenance exists or cannot be created; choose a fresh output path");
-    fprintf(file,"method=negative_damping\nenabled=%d\nenergy_in=%.17g\nnu=%.17g\nforcing_kf=%d\nsymmetry=%s\nnew_experiment=%d\nparent_checkpoint=%s\n",
-        current.enabled,current.energy_in,1.0/REYNOLDS,current.forcing_kf,current.symmetry ? "direct" : "legacy",new_experiment,restart ? restart : "");
+    fprintf(file,"method=%s\nenabled=%d\nenergy_in=%.17g\nnu=%.17g\nk_min=1\nk_max=%.17g\nk_peak=%.17g\nsigma=%.17g\nseed_selector=%s\nresolved_seed=%llu\nrng=Philox4x32-10-v1\nmode_key=((kx*N+ky)*(N/2+1)+kz); counter=(mode_low,mode_high,step_low,step_high)\nphase_shifts=legacy_repeated_seed_1000\nsymmetry=%s\nnew_experiment=%d\n",
+        current.method ? "alvelius" : "negative_damping",current.enabled,current.energy_in,1.0/REYNOLDS,current.k_max,current.k_peak,current.sigma,current.random_seed ? "RANDOM" : "numeric",current.seed,current.symmetry ? "direct" : "legacy",new_experiment);
+    fprintf(file,"forcing_kf=%d\nN=%d\nRES=%.17g\nCFL=%.17g\ncompute_ranks=%d\nparent_checkpoint=%s\n",current.forcing_kf,N,(double)RES,(double)config->CFL,SIZE,restart ? restart : "");
     if(fclose(file)) fail("close forcing provenance");
 }

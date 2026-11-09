@@ -1,6 +1,9 @@
 
 
 #include "turH_cuda.h"
+// Host accessor to an optional device error word. Other forcing paths return
+// nullptr, preserving their existing projection arithmetic and launch work.
+extern unsigned int *forcing_velocity_status();
 
 
 static __global__ void dealias_kernel(float2* t1,float2* t2,float2* t3,int IGLOBAL,int NXSIZE)
@@ -72,7 +75,7 @@ static __global__ void dealias_kernel(float2* t1,float2* t2,float2* t3,int IGLOB
 
 }
 
-static void __global__ projectionKernel(float2* ux,float2* uy,float2* uz,int IGLOBAL,int NXSIZE)
+static void __global__ projectionKernel(float2* ux,float2* uy,float2* uz,int IGLOBAL,int NXSIZE,unsigned int *invalid)
 {
         int ind  = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -139,6 +142,12 @@ static void __global__ projectionKernel(float2* ux,float2* uy,float2* uz,int IGL
 	
 	}
 
+    // Reuse this already-required full-field traversal to detect nonfinite
+    // Alvelius results, avoiding a separate scan/allocation. The controller
+    // checks the accumulated flag before accepting the completed timestep.
+    if(invalid && (!isfinite(r1.x) || !isfinite(r1.y) || !isfinite(r2.x) ||
+                   !isfinite(r2.y) || !isfinite(r3.x) || !isfinite(r3.y)))
+        atomicOr(invalid,1u);
 	ux[h]=r1;
 	uy[h]=r2;
 	uz[h]=r3;
@@ -278,7 +287,9 @@ extern void projectFourier(vectorField u)
 	
 
 	
-	projectionKernel<<<blocksPerGrid,threadsPerBlock,0,compute_stream>>>(u.x,u.y,u.z,IGLOBAL,NXSIZE);	
+    // Passing the flag pointer does not change the incompressible projection;
+    // it only enables the optional numerical check inside the same kernel.
+	projectionKernel<<<blocksPerGrid,threadsPerBlock,0,compute_stream>>>(u.x,u.y,u.z,IGLOBAL,NXSIZE,forcing_velocity_status());
 	kernelCheck(RET,"projection Kern",1);
 }
 

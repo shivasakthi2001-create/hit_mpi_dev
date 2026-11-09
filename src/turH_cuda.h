@@ -92,7 +92,9 @@ static const int THREADSPERBLOCK_NU=512;
 //static const float REYNOLDS=NSS;
 //static const float ENERGY_IN=powf(sqrt(3.0f)/2.0f*NSS/RES,4.0f)*powf(1.0f/REYNOLDS,3.0f);
 
-// Shared host runtime values. CUDA wrappers pass their values to kernels.
+// Shared HOST runtime values, defined once in runtime_parameters.c and set by
+// forcing_configure before integration. Existing CUDA wrappers pass viscosity
+// through kernel arguments. This avoids per-translation-unit fixed constants.
 extern float ENERGY_IN;
 extern float REYNOLDS;
 

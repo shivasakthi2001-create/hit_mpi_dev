@@ -243,8 +243,9 @@ Cumulative inputs/losses integrate the sampled rates with the trapezoidal rule;
 cumulative residual is K_now-K_initial-cumulative_input+cumulative_dissipation.
 Initial derivative and interval residual are NaN, cumulative values are zero.
 These are diagnostics of temporal sampling error and numerical energy imbalance,
-not an exact audit of all Runge-Kutta stage increments. Histories restart at the
-first sample of each invocation. More frequent budget sampling improves rate
+not an exact audit of all Runge-Kutta stage increments. New forcing-aware checkpoints preserve budget/turnover histories for an
+unchanged restart. Legacy checkpoints and changed experiments begin a clearly
+recorded new accumulation segment. More frequent budget sampling improves rate
 integration but can add extra spectral reductions when cadences differ.
 
 ## Storage at N=512 for 500 steps
@@ -327,14 +328,18 @@ Logs are in `runs/snapshot-config-validation/`.
 
 The provided initial-condition datasets at N=32,64,100,128,256,512,768 violate
 Hermitian symmetry on their kz=0 plane, including after initialization's current
-dealiasing and incompressible projection. Initialization does not yet repair
-this. RK3 calls imposeSymetry after its first step (counter=0), so the first
+dealiasing and incompressible projection. The compatibility setting `application.symmetry="legacy"` does not repair
+this during initialization. Legacy RK3 calls imposeSymetry after its first step
+(counter=0), so the first
 spectral statistics sample includes nonphysical energy and the initial symmetry
 repair appears as an artificial loss in the cumulative energy budget. At N=512,
 the recorded initial spectral TKE is 2.350713 while the reconstructed real-field
 TKE is 2.243204, a 4.8% overstatement. Enforce symmetry immediately after loading
 and before the first forcing/statistics sample before relying on startup budgets.
-This repair is not part of the present statistics changes.
+The new `application.symmetry="direct"` path repairs conjugate pairs in memory
+before initial statistics/forcing, and is required for Alvelius. Its numerical
+validation is recorded separately in docs/jannis_implemented.md; source initial
+fields and historical ground truth remain unchanged.
 
 Older `hit.1024.*.h5` files created before the checkpoint implementation contain
 only one `u` plane and cannot be used in `restart.from`. Only the new
@@ -501,3 +506,56 @@ cases. Mismatched NSS/RES abort before GPU setup, field reads, or output creatio
 including on two MPI ranks and for a RES difference hidden by float rounding.
 Matching settings and existing timestep/CFL behavior passed, along with FFT,
 statistics and probe integration on one and two MPI ranks.
+
+
+## Alvelius forcing and sampled energy budgets
+
+Implementation added 2026-11-05; N=32 smoke tests and N=512 first-50-step
+validation passed. Long statistical validation remains deferred.
+Compile both methods with CMake as usual. Select at startup in `application`:
+
+```text
+forcing = true;
+forcing_method = "alvelius";  # default for older configs: "negative_damping"
+energy_in = 1.0;
+forcing_seed = 1000;          # or "RANDOM"; decimal uint64 strings also accepted
+alvelius : { k_max = 2.0; k_peak = 1.5; sigma = 0.5; };
+symmetry = "direct";         # Alvelius requires the pre-step plane repair
+```
+
+The fixed lower boundary is k_min=1, and k_max is exclusive. Require finite
+energy_in>0, 1<k_max<=floor(sqrt(2)*N/3), 1<=k_peak<k_max, and sigma>0.
+The shared energy_in feeds both target forcing power and the retained viscosity
+formula. To run viscous decay, set forcing=false while retaining positive
+energy_in; zero input is rejected. Settings are read once at startup.
+
+One compact force realization is generated per accepted full timestep from its
+starting velocity and actual endpoint-clipped dt, and added to every RK RHS
+stage including the RHS history. Alvelius uses the existing advective/viscous
+limits with configured CFL, without negative damping's CFL/Cf restriction.
+The random phase-shift generator remains unchanged in this implementation stage.
+
+For Alvelius the existing budget power_input column samples
+<u_n.f_n> + dt/2*<|f_n|^2>, using the actual stored force coefficients and
+real-FFT weights. The quadratic term supplies input even when the initial
+velocity-force work is zero. This is an isolated-force increment estimator,
+not exact full coupled RK-stage production. Spectral dissipation and trapezoidal
+cumulative estimates retain their existing definitions and budget_every cadence.
+No target-power or component-production columns are added. The extra sampled
+production reduction is one scalar MPI_Allreduce at budget sampling times.
+
+Typed forcing_metadata in full/reduced checkpoints records method, power,
+spectrum, resolved seed and sampled budget/turnover history. Unchanged RANDOM
+restarts reuse the saved numeric seed. Changed forcing settings produce explicit
+old/new warnings and a new experiment; changed energy_in also reports changed
+viscosity. New experiments must use fresh output paths. Missing legacy metadata
+is reported as a new experiment rather than an exact stochastic continuation.
+A `<statfile>.forcing.txt` sidecar records effective settings and checkpoint
+parentage. Use fresh output paths for each invocation. Full checkpoints on the
+direct path are checked for kz=0 symmetry without silently changing their state.
+
+Direct repair exchanges packed kz=0 conjugate partners across kx-slab ranks,
+averages original pairs, preserves zero mean, and repeats after each 1000
+completed steps. The Nyquist plane is removed by the existing dealiasing rule.
+Legacy repair remains selectable for the old-method preservation regression.
+See docs/alvelius_forcing_decisions.md for the agreed staged test order.

@@ -1,8 +1,9 @@
 #include "turH.h"
 #include "symmetry.h"
-#include "runtime_parameters.h"
-#include "forcing_runtime.h"
 #include "async_checkpoint.h"
+// Configure forcing/viscosity before device setup, then initialize selected
+// resources only after loading and validating the starting Fourier field.
+#include "forcing_runtime.h"
 
 char host_name[MPI_MAX_PROCESSOR_NAME];
 char mybus[16];
@@ -189,10 +190,11 @@ void starSimulation(void){
         if(RANK==0) fprintf(stderr,"ERROR: application.forcing_kf is required and must be an integer in [2,%d] (strict forcing band 0 < |k| < k_f)\n",(int)floor(sqrt(2.0)*NSS/3.0));
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
-    // Resolve power/viscosity before diagnostics, dt selection or CUDA setup.
-    configureEnergyInput(&config);
     const int forcing_kf=config_setting_get_int(kf_setting);
     if(RANK==0) printf("# Configured forcing cutoff k_f=%d: 0 < |k| < %d\n",forcing_kf,forcing_kf);
+    // Read method, power and seed once. The shared viscosity is derived here
+    // before timestep limits, CUDA wrappers and diagnostics can consume it.
+    forcing_configure(&config);
     // Run limits are required: never silently substitute a duration or step count.
     config_setting_t *end_setting=config_lookup(&config,"application.time");
     config_setting_t *steps_setting=config_lookup(&config,"application.max_steps");
@@ -211,9 +213,6 @@ void starSimulation(void){
         fprintf(stderr,"application.time must be finite and >= 0; application.max_steps is required and must be an integer >= 0\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
-
-    configureSymmetry(&config);
-    forcing_configure(&config);
 
     // Communication variants are runtime choices so one executable can compare
     // host-staged, GPU-direct, blocking, and nonblocking FFT exchanges.
@@ -409,16 +408,21 @@ void starSimulation(void){
 		bool reduced_initial = false;
 
 		if (restarting) {
+          // Reconcile the resolved key/settings before comparing saved nu or
+          // creating the generator. An unchanged RANDOM restart reuses its key.
 		  forcing_read_metadata(restart_from_value);
-          read_checkpoint(u,&time,&counter,restart_from_value);
-          // Inspect full continuation; never silently modify saved coefficients.
-          if(directSymmetryEnabled()) validateCheckpointSymmetry(u);
+		  read_checkpoint(u,&time,&counter,restart_from_value);
+          // Full checkpoints are inspected without another startup repair,
+          // preserving exact continuation for a valid saved state.
+          if(forcing_direct_symmetry()) validateCheckpointSymmetry(u);
 		} else {
 		  // MPI copy of the configured initial condition to nodes. A combined
 		  // file takes precedence; absent read.file retains legacy U/V/W input.
 	        if (case_config.read_file && case_config.read_file[0] && strcmp(case_config.read_file, "-") != 0) {
             reduced_initial=velocity_file_is_reduced(case_config.read_file,RANK)!=0;
             if (RANK == 0) printf("Reading %s initial field: %s\n",reduced_initial ? "projected reduced" : "combined",case_config.read_file);
+            // v and w alone cannot determine u when kx=0. The reduced format
+            // therefore keeps u_kx0 explicitly and reconstructs other u later.
             if(reduced_initial)
               mpiCheck(read_parallel_float_plane((char *)case_config.read_file,(float*)u_host.x,"u_kx0",NX,NY,2*NZ,RANK,SIZE),"read initial u kx=0 plane");
             else
@@ -445,6 +449,18 @@ void starSimulation(void){
         }
 
 
+    // Reject nonfinite fresh input before any reconstruction or projection can
+    // hide it. The restart reader performs its own corresponding field check.
+    if(forcing_is_alvelius() || forcing_direct_symmetry()) {
+        const float2 *fields[3]={u_host.x,u_host.y,u_host.z};
+        const size_t count=size/sizeof(float2);
+        for(int c=0;c<3;++c) for(size_t i=0;i<count;++i)
+            if(!isfinite(fields[c][i].x) || !isfinite(fields[c][i].y)) {
+                fprintf(stderr,"ERROR: nonfinite initial/restart velocity rank=%d component=%d index=%zu\n",RANK,c,i);
+                MPI_Abort(MPI_COMM_WORLD,1);abort();
+            }
+    }
+
 	//COPY to GPUs
 
 	cudaCheck(cudaMemcpy(u.x,u_host.x, size, cudaMemcpyHostToDevice),"MemInfo1_A");
@@ -453,14 +469,20 @@ void starSimulation(void){
 
 	//U sep up
 
+    // Build all three components first, then enforce the retained spectral
+    // support and incompressibility. For kx!=0, u=-(ky*v+kz*w)/kx.
 	if(reduced_initial) recovertFourier(u);
 	dealias(u);
 	projectFourier(u);
-        // Reconstruct/dealias/project before repairing fresh fields.
-        if(directSymmetryEnabled()) directSymmetry(u);
 		}
 
+    // Only fresh runs receive startup conjugate-pair repair. Thus initial
+    // statistics and the first Alvelius phase constraint see the repaired field.
+    if(!restarting && forcing_direct_symmetry()) directSymmetry(u);
+    // Write resolved controls/parentage before opening per-run diagnostics;
+    // forcing_start then allocates only the resources needed by this method.
     forcing_provenance(&case_config,restart_from_value);
+    forcing_start(u);
 
 	//RK integration
 
@@ -525,7 +547,9 @@ void starSimulation(void){
 
 	if (RANK == 0){ printf("Nothing important left to do.\n");}
 
-	releaseDirectSymmetry();
+    // Finish force/repair work before releasing their reusable buffers.
+	forcing_stop();
+    releaseDirectSymmetry();
 	config_destroy(&config);
 
 return;

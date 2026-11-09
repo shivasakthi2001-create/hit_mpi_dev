@@ -35,6 +35,7 @@ set(HIT_NSS "${_hit_nss_default}" CACHE STRING "Grid resolution (NSS macro)")
 set(HIT_RES "${_hit_res_default}" CACHE STRING "Domain resolution (RES macro)")
 
 set(HIT_CPU_SOURCES
+    # Define shared power/viscosity once and link the startup/runtime controller.
     src/runtime_parameters.c
     src/forcing_runtime.c
     src/async_checkpoint.c
@@ -61,7 +62,10 @@ set(HIT_CUDA_SOURCES
     src/calcT_kernel.cu
     src/calc_U_W.cu
     src/dealias.cu
+    # Compile both force methods; run.conf selects one at startup without rebuild.
+    src/forcingAlvelius.cu
     src/forcingCoefficient.cu
+    # Plane-only Hermitian repair and read-only checkpoint inspection.
     src/symmetryDirect.cu
     src/imposeSymetry.cu
     src/kernelCheck.cu
@@ -191,6 +195,8 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_compile_definitions(probe_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
     target_link_libraries(probe_test PRIVATE
         MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
+    # Statistics now read the shared runtime viscosity; standalone linking needs
+    # its definition even though this target does not initialize forcing itself.
     add_executable(statistics_test tests/statistics_test.cu src/statisticsKernels.cu src/runtime_parameters.c)
     target_include_directories(statistics_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})

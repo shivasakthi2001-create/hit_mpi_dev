@@ -791,6 +791,191 @@ validation and the separate random phase-shift change remain deferred.
   full-flow isotropy, RK3 stochastic order or simulation speed has been validated.
 
 
+## Alvelius integration and direct Hermitian repair (2026-11-05)
+
+Historical record: this section and the following comment-pass record describe the 2026-11-05/06 working implementation. Later split records document the completed commits, fresh validation and metadata/path fixes.
+
+- Commit: not committed. Suggested behavioral subjects are `Integrate configurable
+  Alvelius forcing` and `Repair Hermitian boundary pairs before integration`.
+  Random phase shifts remain the existing repeated-seed implementation; the
+  separately agreed counter-based phase-shift change is not included here.
+- Shared runtime `energy_in` defaults to 1, must be finite/positive, and feeds
+  both methods and the retained float viscosity formula. `forcing=false` disables
+  injection while retaining viscosity. Existing configs default to negative damping.
+- Alvelius uses fixed k_min=1 and configurable k_max, k_peak, sigma (2, 1.5, 0.5),
+  numeric/RANDOM forcing_seed (default 1000), one accepted-step Philox sample held
+  through all RK current/history RHS terms. No full-volume forcing array or extra
+  FFT is allocated. Actual accepted endpoint-clipped dt normalizes the force.
+  Negative damping retains CFL/Cf; Alvelius uses advective/viscous limits only.
+- Compact coefficients are added after each unshifted nonlinear RHS evaluation.
+  The same force enters stored RHS history, so the force-only RK increment is dt*f.
+  Reusable force/status/reduction buffers are allocated once. Generation, application,
+  sampled production, status transfers/waits and direct-repair GPU/transfers/MPI
+  have separate optional timing regions. Timing-disabled GPU instrumentation compiles
+  away. Full-field nonfinite detection is fused into the existing projection.
+- Sampled Alvelius budget uses <u_n.f_n> + dt/2*<|f_n|^2>, spectral dissipation and
+  the existing cadence/trapezoidal cumulative estimates. This is explicitly not
+  exact coupled RK-stage energy attribution. It uses one extra scalar Allreduce on
+  budget sampling steps. Status acceptance uses a stream-specific completion wait;
+  its cost must be reported rather than assumed absent. No stage MPI exchange.
+- Checkpoints carry typed forcing metadata, resolved uint64 seed and sampled budget/
+  turnover history, including asynchronous writer commands. Unchanged RANDOM restarts
+  reuse the resolved seed. Changed forcing/viscosity starts a warned new experiment,
+  with protected output paths and checkpoint parentage recorded in a provenance
+  sidecar. Numeric seeds above signed int64 can be supplied as decimal strings.
+- `symmetry="legacy"` preserves the old startup behavior for the uncontaminated
+  ground-truth comparison. `symmetry="direct"` uses packed kz=0 conjugate-pair
+  averaging, actual peer MPI exchanges, host-staged/GPU-direct buffers, and a repair
+  before fresh-run statistics/forcing. Alvelius requires direct. Periodic direct
+  repair is after each 1000 completed absolute steps. Source fields/ground truth
+  are not modified. Valid full checkpoints are checked, not repaired on resume.
+- Numerical limits currently used: total negligible-underflow normalization loss
+  bound 1e-10; resumed kz=0 relative L2 symmetry defect limit 2e-5. These are
+  implementation protection limits, not claims about statistical acceptance.
+- Validation workspace: local `runs/alvelius-integration-20261105`; remote
+  `/work/scratch/jw75jula/hit-alvelius-integration-20261105`. GCC 11.5.0, CUDA
+  12.9.1, OpenMPI 4.1.8, parallel HDF5 1.14.6, CMake Release, CUDA architecture 70.
+  Three variants: timing on/GPU off, timing off, timing on/GPU on.
+- Preliminary N=32 job 55976772 completed in 17 seconds on gvqc0002 with two V100s
+  (two MPI ranks, six CPUs/rank). Legacy scalar CSV matched the previous validated
+  case byte-for-byte; basic Alvelius production and numeric/RANDOM full-restart tests
+  passed. This predates final nonfinite checks and the expanded independent repair/
+  configuration tests, so it is not final-source validation.
+- Final N=32 suite: job 55978026 COMPLETED in 39 s; final cutoff-metadata
+  restart checks: job 55978294 COMPLETED in 17 s. The earlier 55977348/55977444
+  jobs failed in the Python checker because compute-node NumPy/FlexiBLAS was
+  unavailable; 55977936 exposed a test-only comment-matching regex error. These
+  harness failures were corrected before the final passing suite. No solver
+  numerical failure was accepted as a pass.
+- N=32 coverage: all three timing variants and both methods; independent exact
+  whole-field repair reference at 1/2/4 MPI ranks (maximum error and boundary-pair
+  defect zero); finite configuration/error paths; changed bands/shapes/power;
+  forcing disabled; forcing from rest; numeric and RANDOM full restarts;
+  changed-seed and negative-damping cutoff warnings; exact asynchronous checkpoint
+  restarts with one and two dedicated I/O ranks. Maximum varied-configuration
+  sampled-power error was 3.843e-8. CPU core tests also passed.
+- N=512 job 55978615 COMPLETED in 15 min 47 s on gvqc0002, one node, two
+  Tesla V100-PCIE-32GB GPUs, two compute MPI ranks, six CPUs/rank, no I/O ranks.
+  First-50-step runs covered legacy negative damping, repaired-start negative
+  damping, Alvelius, and a separate original-input ground-truth regression.
+  Legacy and Alvelius each ran timing-on/GPU-events-off, timing-off, and
+  timing-on/GPU-events-on. Here "GPU" denotes timing, not communication.
+- Ground truth gound_truth/run-55580608 remained read-only. The original-input
+  run matched all 26 scalar columns for all 50 rows, every sampled budget column
+  (steps 0,5,...,45), and all first-50 probe fields exactly. Spectra passed
+  rtol=1e-12, atol=1e-14. The projected-reduced production-input legacy case also
+  matched the previous validated production result: scalar/budget bytes, complete
+  final velocity state and probes exactly; spectrum maximum absolute difference
+  8.674e-19. Reference:
+  /work/scratch/jw75jula/hit-configurable-forcing-20261102/cases/production-on-1/result.
+- GPU-direct communication: job 55980063 passed on gvqc0002 with two V100s,
+  first N=32 (20 steps) then N=512 (50 steps), using the same timing-on builds
+  and inputs as host-staged references. Set communication.pipeline=true,
+  transfer="gpu_direct", exchange="sendrecv"; other settings/cadences unchanged.
+  Scalar/budget columns were exact, complete final velocity and probes exact;
+  largest spectrum difference 4.337e-19 (N32) and 8.674e-19 (N512), within
+  rtol=1e-12/atol=1e-14. Command: sbatch --gres=gpu:v100:2 --time=00:03:00
+  gdirect.sh; script runs gpu_direct_check.py sequentially, stopping if N32 fails.
+  Earlier auxiliary launch attempts selected incompatible AMD devices (55979750)
+  or an unavailable A100 module stack (55979845); neither reached the solver.
+  Job 55979858 completed its N32 solver/velocity checks but a checker-only
+  nfile/n_file typo stopped comparison before N512; fixed before final pass.
+  These attempts did not require solver changes.
+- Across timing variants, final velocity fields and probes were exact for each
+  forcing method; scalar/budget files were byte-identical and spectrum differences
+  at most 8.674e-19. Alvelius sampled input deviated from target 1 by at most
+  5.552e-7. This checks floating-point normalization, not stationary statistics.
+- Continuous N=512 Alvelius 50 steps versus full-checkpoint 25+25 restart:
+  u/v/w, time, viscosity, step metadata, forcing metadata and concatenated scalar/
+  budget rows all exact. Actual RK force-only tests passed first at N=32 then
+  N=512: maximum relative increment errors 5.543e-8 and 5.189e-8; relative
+  injected-energy errors 5.662e-8 and 7.661e-8, with tolerance 1e-6.
+- Final relative kz=0 conjugacy defects after 50 steps were at most 2.605e-8
+  for repaired negative damping and 3.271e-8 for Alvelius, below the 2e-5 restart
+  guard. The deliberate startup projection changes the imperfect initial field:
+  production-input initial spectral TKE changes from 2.35071327113387252 to
+  2.24320422241500950. Therefore direct-start trajectories must not be expected to
+  match unrepaired-start ground truth. The shipped run.conf selects direct;
+  absent symmetry in older negative-damping configs retains legacy behavior.
+- Reproduction commands, recorded verbatim in the ignored validation folder:
+  bash build.sh; sbatch smoke.sh; sbatch metadata-smoke.sh; bash build512.sh;
+  sbatch production.sh. CMake uses -DHIT_CONFIG_FILE=<case>/run.conf
+  -DCMAKE_CUDA_ARCHITECTURES=70 -DHIT_BUILD_STATISTICS_TESTS=ON, Release default;
+  builds hitMPI and probe_integration_test. Runs use HIT_IO_RANKS=0,
+  OMP_NUM_THREADS=1, mpirun --bind-to none -np 2. Dedicated-I/O tests explicitly
+  override rank counts. Saved scripts include module versions and checker paths.
+  N512 uses NSS=512, RES=2, CFL=0.5, 50 additional steps, stats/spectrum/budget
+  cadence 5 and 256 probes every step, with full final checkpoints. Explicit case
+  configs record all compile/runtime flags, input paths and output cadence.
+- Timing: warmup 10, 40 measured steps, maximum aggregate across compute ranks
+  (rank 1). Negative damping with direct repair: 1.865541 s/step; Alvelius:
+  1.868545 s/step, a single-run difference +0.16%. This is below typical run-to-run
+  variation and is not evidence of a resolved slowdown. Timing-on/off process
+  wall times, including initialization/output, were 102.63/102.54 s for legacy
+  (+0.088%) and 98.70/98.51 s for Alvelius (+0.193%). GPU-event timing process
+  times were 100.68 s (legacy) and 98.77 s (Alvelius), illustrating measurement
+  variability; do not interpret the former as a speedup from instrumentation.
+- GPU-event timing (N=512 Alvelius, maximum rank aggregate per call): force
+  generation 0.013390 ms, application 0.008976 ms per RK RHS (three per step),
+  sampled production 0.008064 ms; all maxima on rank 0. Status D2H averaged
+  0.008889 ms per timed transfer (rank 0). The CPU completion-wait region was
+  41.592 ms per call on rank 0 (48 calls: one per measured step plus sampled
+  diagnostic waits). This includes waiting for preceding queued GPU work; it is
+  not an additive isolated forcing cost. Regions overlap and must not be summed.
+  Startup/periodic repair is outside the 40-step timing window, so the separate
+  repair benchmark supplies its measurements.
+- Isolated repair benchmark uses one warmup plus three repetitions, identical
+  valid velocity fixtures, state copies outside the measured region, and
+  MPI_MAXLOC elapsed time after completion. N=32 median legacy/direct times:
+  1.797062/0.042192 ms (42.6x); N=512: 3.80594277 s/3.436653 ms (1107.5x).
+  This is correction-only speedup, not timestep speedup. Responsible ranks and
+  individual repetitions are retained in benchmark logs. Startup allocation is
+  not included in this warmed-buffer comparison.
+- Saved evidence: runs/alvelius-integration-20261105/validation-artifacts.tar.gz
+  and extracted evidence/ contain case configs, solver/checker/build logs, scalar/
+  budget/spectrum/timing CSVs, hardware/modules and result summaries. Full-volume
+  outputs remain in the isolated cluster workspace. source-final.tar.gz and its
+  SHA256 manifest preserve source provenance; all local solver/build/test sources
+  match the validated remote sources after newline normalization.
+- Remaining limitations: long stationarity/isotropy assessment and the 1000-step
+  repair cadence have not been validated by these short runs; the user will inspect
+  statistics separately. Random phase shifts remain unchanged. Sampled energy
+  budgets are not an exact coupled-RK energy decomposition. No commit or push
+  was performed by this implementation task.
+
+
+## Explain the forcing implementation in source comments (2026-11-06)
+
+- Request: add explanatory comments throughout code added or changed for forcing.
+  No behavioral implementation, commit or push is part of this comment pass.
+- Annotated 29 source, header, test, build and configuration files. Comments cover
+  Alvelius phase/polarization constraints, discrete RFFT normalization, Philox
+  global-mode/full-step counters, compact buffer ownership and float error status;
+  accepted/clipped-dt generation and fixed-force RK current/history coupling;
+  shared power/viscosity and the legacy negative-damping coefficient;
+  sampled linear-plus-quadratic production versus coupled-RK energy attribution;
+  reduced u reconstruction and the required kx=0 data; direct kz=0 pair repair,
+  MPI row mapping, staging and read-only full-checkpoint inspection;
+  numeric/RANDOM restarts, sampled histories, asynchronous metadata snapshots,
+  provenance, status completion and optional timing regions.
+- Test comments describe their fixtures, independent references, actual invariant
+  checks and limits of coverage. In particular, reduced/changed-power restart
+  helper capabilities are not described as executed scenarios. Existing audit
+  limitations in metadata-schema and output-path protection are identified in
+  comments; their behavior was not silently fixed during this request.
+- Evidence: `runs/forcing-comments-20261106/` contains exact pre-edit copies,
+  guarded annotation scripts, `verify.py`, and `comment-only-verification.json`.
+  The pre-comment sources match all 69 entries of the 2026-11-05 validated source
+  manifest after newline normalization. Archived simulation/validation evidence
+  was not edited.
+- Verification: `python runs/forcing-comments-20261106/verify.py` confirms identical
+  C/C++/CUDA executable tokens and preprocessing directive structure, identical
+  Python ASTs with successful syntax compilation, and identical non-comment
+  CMake/run.conf tokens. `git diff --check` also passes.
+- These are comments/documentation only, so no new N=32/N=512 solver runs were
+  launched. Existing numerical results remain the evidence for the unchanged
+  executable logic; this entry does not claim newly executed simulation tests.
+
 ## Add direct Hermitian pair projection (2026-11-06)
 
 - Commit subject: `Add direct Hermitian pair projection` (forcing split, change 6).
@@ -1190,6 +1375,91 @@ validation and the separate random phase-shift change remain deferred.
   `four`, source/binary hashes, configs, logs and comparison summaries.
   `bash env.sh four build32`; `sbatch ... job.sh four smoke`; after COMPLETED
   plus its PASSED marker, `bash env.sh four build512`; `sbatch ... job.sh four production`.
+  Builders serialize through .build.lock and tests run copied per-stage binaries.
+  All smoke/production assertions passed. No run directories or ground truth
+  belong to this commit; Jannis's work is recorded here, not in Paul's file.
+
+## Couple fixed-step Alvelius forcing to RK3 (change 5; recorded 2026-11-09)
+
+- Commit subject: `Couple fixed-step Alvelius forcing to RK3`. Isolated snapshot `five`;
+  source SHA256 matches the completed cluster build/test snapshot.
+- Select negative_damping (compatibility default) or alvelius at startup.
+  Parse validated band/peak/width, numeric uint64 or RANDOM forcing seed, and the
+  shared power. Resolve RANDOM once on rank zero and broadcast it; unchanged
+  RANDOM continuation restores the checkpoint key. Retain direct startup symmetry
+  as required for Alvelius and the separately committed periodic repair schedule.
+- Generate from the unshifted starting velocity after actual dt/end-time clipping.
+  Hold one realization fixed and add it to each freshly evaluated unshifted RK3
+  RHS. Pass Cf=0 for Alvelius, removing its negative-damping CFL/Cf restriction;
+  retain advective/viscous limits and the negative-damping timestep policy.
+- Reuse compact mode/force/status/reduction buffers. No force-volume field, extra
+  FFT or stage MPI exchange is introduced. At the existing budget cadence sample
+  <u_n.f_n>+dt/2*<f_n^2> from stored float coefficients and reduce its scalar globally.
+  Reuse existing sampled/trapezoidal budget columns. This estimator is not an
+  exact attribution of force work in coupled nonlinear/viscous RK stages.
+- Check input fields before projection and full evolved fields in the projection
+  kernel; enqueue and numerical status errors abort before accepting a step or
+  publishing its checkpoint. Separate optional generation, application,
+  production, scalar D2H and completion-wait timings use the existing async-event
+  framework; disabled instrumentation compiles away. Report maxima and ranks.
+- N=32 alternate band/peak/width/power, disabled force, rest, invalid configuration,
+  numeric/RANDOM restart and changed experiments pass. Old configurations missing
+  new controls retain legacy defaults. Accepted endpoint-clipped dt is checked.
+  A four-compute-rank case covers empty forced slabs. An unforced-mode NaN is
+  detected through the actual controller-owned projection status at N=32/N=512.
+- Isolated true RK coefficients give relative dt*f error 5.54292181e-8 (N=32)
+  and 5.18898896e-8 (N=512), and force-only energy errors 5.66107476e-8 and
+  7.66078223e-8 (tolerance 1e-6). N=512 sampled Alvelius production maximum
+  error is 5.551149766525043e-7 (tolerance 5e-5), in all timing variants.
+- N=512 Alvelius 50 versus 25+25 is exact for full velocity, forcing metadata,
+  scalar and budget histories; N=32 numeric/RANDOM and asynchronous restarts pass.
+  Timing-on/off/GPU-event and host-staged/CUDA-aware MPI comparisons are exact
+  for scalar/budget/state/probes; spectra differ by at most 8.673617379884035e-19.
+- Production timing controls have identical inputs, rank/GPU placement and output
+  cadence. Whole-process Alvelius on/off/GPU-event = 100.300423 / 98.680826 /
+  99.558645 s, apparent instrumentation overhead +1.641% / +0.890% versus off.
+  These are single sequential observations, not a robust speedup benchmark.
+  Communicator maximum rk_step = 1887.24439 ms/call (host timing) and
+  1886.82756 ms/call (GPU-event build), rank 1 in both.
+- GPU-event region maxima: generation 0.013184 ms/call (rank 1), application
+  0.008782 ms/call (rank 0, three applications per step), sampled production
+  0.007936 ms/call (rank 0), status D2H 0.009088 ms/call (rank 1). CPU completion
+  wait is 41.4651 ms/call (rank 1), including queued GPU work rather than just
+  copying status; overlapped regions are not additive.
+- Phase-shift random.c remains unchanged (legacy repeated seed 1000); varying,
+  separately seeded phase shifts remain a separate deferred implementation.
+  No long-run stationarity, stochastic third-order accuracy or timestep-sensitivity
+  conclusion follows from these short tests.
+- Validation executed on 2026-11-06 in AGENTS.md order: N=32 smoke `56016057`
+  COMPLETED (1:09), followed by N=512 production `56018814` COMPLETED (17:03).
+  Smoke: gboe0007, one RTX6000 GPU shared by two compute ranks, one CPU/rank,
+  4000 MiB/CPU. Partition and I/O correctness fixtures oversubscribe explicitly.
+  An unchanged committed baseline ran on the same allocation; no cross-device
+  exact-FFT assumption is made. Optional OpenIB device-init warnings were logged;
+  successful intranode transport completed all MPI tests, not a network benchmark.
+- Production: gvqc0002, two V100 GPUs, two compute ranks, six CPUs/rank,
+  3800 MiB/CPU, `mpirun --bind-to none`, HIT_IO_RANKS=0 and OMP_NUM_THREADS=1.
+  N=512, RES=2, CFL=0.5, forcing_kf=2, max_steps=50, time=0.1, scalar/spectrum/
+  budget cadence 5, 256 probes every step and timing warmup 10. Ground-truth run
+  additionally uses original full ISO512 inputs and scalar cadence 1.
+- CMake Release, CUDA architecture 70, HIT_BUILD_STATISTICS_TESTS=ON, NVTX off.
+  N=32 on/off/GPU-event variants compile and run. N=512 uses host timing for
+  changes 2-4 and all three variants for change 5. Modules: gcc/11.5.0-z7mc,
+  cuda/12.9.1-rccb, openmpi/4.1.8-6xzv and its HDF5/1.14.6-kega module.
+  Per-stage configurations/build logs/manifests describe actual builds; shared
+  CMake cache copies taken at collection describe the final cache only.
+- Default direct-mode scalar/budget CSVs, full state and probes exactly reproduce
+  the prior symmetry baseline. Maximum production spectrum difference from that
+  baseline is 1.7347234759768071e-18; tolerance rtol=1e-12, atol=1e-14.
+  First-50 legacy scalar/budget column strings and every probe sample match the
+  read-only `gound_truth/run-55580608/output` copies exactly; spectra pass that
+  same tolerance. Matching initial undefined budget NaNs compare as strings.
+  HDF5 equality is per-dataset, not whole-container byte identity.
+- Reproduction/evidence: `runs/forcing-split-20261106/` locally and
+  `/work/scratch/jw75jula/hit-forcing-split-20261106` remotely contain snapshot
+  `five`, source/binary hashes, configs, logs and comparison summaries.
+  `bash env.sh five build32`; `sbatch ... job.sh five smoke`; after COMPLETED
+  plus its PASSED marker, `bash env.sh five build512`; `sbatch ... job.sh five production`.
   Builders serialize through .build.lock and tests run copied per-stage binaries.
   All smoke/production assertions passed. No run directories or ground truth
   belong to this commit; Jannis's work is recorded here, not in Paul's file.

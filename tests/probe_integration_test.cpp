@@ -1,6 +1,8 @@
 // Actual solver FFT + F/Fdt hooks + HDF5 schema/append/read-only regression.
 #include "turH.h"
 #include "symmetry.h"
+#include "forcing_runtime.h"
+#include "forcingAlvelius.h"
 #include <array>
 #include <vector>
 #include <cstring>
@@ -41,6 +43,97 @@ int main(int argc,char **argv) {
         host[c].resize(count,make_float2(0,0));
         cudaCheck(cudaMalloc((void **)ud[c],count*sizeof(float2)),"u allocation");
         cudaCheck(cudaMalloc((void **)rd[c],count*sizeof(float2)),"rhs allocation");
+    }
+    // Isolate the actual RK current/history coefficients from FFT/nonlinearity:
+    // start at rest, disable viscosity with Re=inf, use Cf=0, and hold r=f.
+    // Three stages must then produce u=dt*f and K=power*dt within float error.
+    // Numerical status must cover the entire velocity field, including modes
+    // outside the forced band. Submission success alone cannot establish this.
+    if(argc==3 && !strcmp(argv[2],"alvelius-full-field-status")) {
+        config_t controls;config_init(&controls);
+        require(config_read_string(&controls,R"(application:{forcing_method="alvelius";forcing=true;forcing_kf=2;symmetry="direct";};)"),"status fixture configuration");
+        forcing_configure(&controls);forcing_start(u);
+        unsigned int *device=forcing_velocity_status(),host_status=0;
+        require(device!=nullptr,"controller status allocation");
+        cudaCheck(cudaMemsetAsync(device,0,sizeof(*device),compute_stream),"clear status fixture");
+        for(int c=0;c<3;++c) cudaCheck(cudaMemsetAsync(*ud[c],0,count*sizeof(float2),compute_stream),"clear status velocity");
+        const float2 bad=make_float2(NAN,0);
+        if(RANK==0) cudaCheck(cudaMemcpyAsync(u.x+4*NZ,&bad,sizeof(bad),cudaMemcpyHostToDevice,compute_stream),"unforced NaN fixture");
+        projectFourier(u);
+        cudaCheck(cudaStreamSynchronize(compute_stream),"projection status ready");
+        cudaCheck(cudaMemcpy(&host_status,device,sizeof(host_status),cudaMemcpyDeviceToHost),"read projection status");
+        require(RANK==0 ? (host_status&hit_alvelius::NONFINITE_VELOCITY)!=0 : host_status==0,"full-field nonfinite status missing or spurious");
+        forcing_stop();config_destroy(&controls);
+        if(RANK==0) printf("ALVELIUS_FULL_FIELD_STATUS_PASSED N=%d\n",N);
+        MPI_Barrier(COMPUTE_COMM);H5close();finalize_compute_communicator();MPI_Finalize();return 0;
+    }
+    if(argc==3 && !strcmp(argv[2],"alvelius-rk-force-only")) {
+        const float dt=0.001f;
+        for(int c=0;c<3;++c) {
+            cudaCheck(cudaMemset(*ud[c],0,count*sizeof(float2)),"rest velocity");
+            cudaCheck(cudaMemset(*rd[c],0,count*sizeof(float2)),"zero nonlinear RHS");
+        }
+        hit_alvelius::Generator *g=hit_alvelius::create(N,IGLOBAL,NXSIZE,{1,2,1.5,.5,1,1000});
+        cudaCheck(hit_alvelius::generate(g,u.x,u.y,u.z,0,double(dt),compute_stream),"force-only generation");
+        cudaCheck(hit_alvelius::add_rhs(g,rhs.x,rhs.y,rhs.z,compute_stream),"fixed force RHS");
+        // r already contains the fixed force and is never overwritten by F in
+        // this fixture. Do not add f again between these artificial stages.
+        for(int stage=0;stage<3;++stage) {
+            RK3_step_1(u,scratch,rhs,INFINITY,dt,0,2,stage);
+            RK3_step_2(u,scratch,rhs,INFINITY,dt,0,2,stage);
+        }
+        const size_t modes=hit_alvelius::local_count(g);
+        std::vector<hit_alvelius::Mode> mode(modes);
+        std::vector<hit_alvelius::Force> force(modes);
+        if(modes) {
+            cudaCheck(cudaMemcpy(mode.data(),hit_alvelius::device_modes(g),modes*sizeof(mode[0]),cudaMemcpyDeviceToHost),"force-only mode descriptors");
+            cudaCheck(cudaMemcpy(force.data(),hit_alvelius::device_values(g),modes*sizeof(force[0]),cudaMemcpyDeviceToHost),"force-only coefficients");
+        }
+        double local[2]={0,0},global[2]={0,0};
+        for(int c=0;c<3;++c) {
+            cudaCheck(cudaMemcpy(host[c].data(),*ud[c],count*sizeof(float2),cudaMemcpyDeviceToHost),"force-only RK output");
+            for(size_t p=0;p<modes;++p) {
+                const float2 actual=host[c][mode[p].index],f=force[p].component[c];
+                local[0]=fmax(local[0],hypot(double(actual.x)-double(dt)*f.x,double(actual.y)-double(dt)*f.y));
+                local[1]=fmax(local[1],double(dt)*hypot(double(f.x),double(f.y)));
+            }
+        }
+        MPI_Allreduce(local,global,2,MPI_DOUBLE,MPI_MAX,COMPUTE_COMM);
+        prepare_statistics_workspace(true,0,false);
+        flow_statistics stats={};collect_spectral_statistics(u,&stats,false,2);
+        const double energy=.5*(stats.variance[0]+stats.variance[1]+stats.variance[2]);
+        // Compare the full-step increment to the force values actually stored
+        // on the GPU, then independently check energy through solver statistics.
+        const double increment_error=global[0]/global[1],energy_error=fabs(energy/dt-1);
+        require(increment_error<1e-6,"RK does not produce dt*f");
+        require(energy_error<1e-6,"RK force-only energy is not P*dt");
+        if(RANK==0) printf("ALVELIUS_RK_FORCE_ONLY_PASSED N=%d relative_increment_error=%.9g relative_energy_error=%.9g\n",N,increment_error,energy_error);
+        cudaCheck(hit_alvelius::destroy(&g),"release force-only generator");release_statistics_workspace();
+        MPI_Barrier(COMPUTE_COMM);H5close();finalize_compute_communicator();MPI_Finalize();return 0;
+    }
+    // Correction-only benchmark on identical valid spectra: one warmup creates
+    // reusable workspace; three reported repetitions use rank-maximum wall time.
+    // Input restoration and readiness/barrier work are outside each measurement.
+    if(argc==3 && !strcmp(argv[2],"symmetry-benchmark")) {
+        // Valid low-mode field, identical for both methods. Copies are outside timing.
+        for(int c=0;c<3;++c) {
+            if(IGLOBAL<=1 && 1<IGLOBAL+NXSIZE) host[c][((1-IGLOBAL)*NY+2)*NZ]=make_float2(float((c+1)*n3),float(.25*n3));
+            if(IGLOBAL<=N-1 && N-1<IGLOBAL+NXSIZE) host[c][((N-1-IGLOBAL)*NY+NY-2)*NZ]=make_float2(float((c+1)*n3),float(-.25*n3));
+            cudaCheck(cudaMemcpy(sd[c],host[c].data(),count*sizeof(float2),cudaMemcpyHostToDevice),"benchmark reference");
+        }
+        for(int method=0;method<2;++method) for(int repeat=-1;repeat<3;++repeat) {
+            copyVectorField(u,scratch);
+            cudaCheck(cudaStreamSynchronize(compute_stream),"benchmark input ready");
+            MPI_Barrier(COMPUTE_COMM);
+            const double begin=MPI_Wtime();
+            if(method) directSymmetry(u); else imposeSymetry(u);
+            cudaCheck(cudaStreamSynchronize(compute_stream),"benchmark correction ready");
+            struct {double value;int rank;} local={MPI_Wtime()-begin,RANK},maximum={};
+            MPI_Reduce(&local,&maximum,1,MPI_DOUBLE_INT,MPI_MAXLOC,0,COMPUTE_COMM);
+            if(RANK==0 && repeat>=0) printf("SYMMETRY_BENCH N=%d ranks=%d method=%s repeat=%d max_seconds=%.9g rank=%d\n",N,SIZE,method ? "direct" : "legacy",repeat,maximum.value,maximum.rank);
+        }
+        releaseDirectSymmetry();
+        MPI_Barrier(COMPUTE_COMM);H5close();finalize_compute_communicator();MPI_Finalize();return 0;
     }
 
     if(argc==3 && !strcmp(argv[2],"symmetry-reference")) {

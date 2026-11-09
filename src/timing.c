@@ -42,13 +42,22 @@ static const char *region_names[HIT_TIMER_COUNT] = {
   "checkpoint_network",
   "checkpoint_disk",
   "final_io",
+  // Keep this order aligned with hit_timing_region. Host waits/transfers are
+  // distinct from the optional GPU-event intervals below and may overlap them.
   "symmetry_total",
   "symmetry_d2h",
   "symmetry_mpi",
-  "symmetry_h2d"
+  "symmetry_h2d",
+  "force_status_d2h",
+  "force_status_wait"
 #ifdef HIT_ENABLE_GPU_TIMING
   ,"gpu_forcing_stream",
   "gpu_symmetry",
+  // Enabled Alvelius uses one generation per accepted step, three applications
+  // and sampled production: separate kernels, not additive whole-step costs.
+  "gpu_force_generation",
+  "gpu_force_application",
+  "gpu_force_production",
   "gpu_rhs_stream",
   "gpu_rk_update",
   "gpu_projection"

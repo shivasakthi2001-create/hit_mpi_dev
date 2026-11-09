@@ -1,8 +1,10 @@
 
 #include "turH.h"
 #include "symmetry.h"
-#include "forcing_runtime.h"
 #include "async_checkpoint.h"
+// Runtime forcing supplies method selection, frozen RHS coefficients and the
+// sampled state attached to each full or asynchronous checkpoint.
+#include "forcing_runtime.h"
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
@@ -143,6 +145,8 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
     mpiCheck(MPI_Bcast(time_elapsed,1,MPI_DOUBLE,0,COMPUTE_COMM),"checkpoint time");
     mpiCheck(MPI_Bcast(&nu,1,MPI_DOUBLE,0,COMPUTE_COMM),"checkpoint viscosity");
     mpiCheck(MPI_Bcast(&count,1,MPI_UNSIGNED,0,COMPUTE_COMM),"checkpoint step");
+    // Preserve viscosity compatibility except for the explicitly warned
+    // changed-energy_in experiment permitted by the forcing restart policy.
     const double expected_nu=1.0/REYNOLDS;
     if(!isfinite(*time_elapsed) || *time_elapsed<0.0 || count>(unsigned int)INT_MAX ||
        !isfinite(nu) || !forcing_restart_viscosity(nu)) {
@@ -158,6 +162,17 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
            reduced ? " from reduced approximate state" : "");
     }
   
+    // Validate every stored component before uploading a direct-mode restart.
+    // Reduced files contain v/w and u(kx=0); their remaining u is reconstructed
+    // after upload. A full saved field is not silently projected or repaired.
+    if(forcing_direct_symmetry()) {
+        const float2 *fields[3]={u_host.x,u_host.y,u_host.z};
+        for(int c=0;c<3;++c) for(size_t i=0;i<size/sizeof(float2);++i)
+            if(!isfinite(fields[c][i].x) || !isfinite(fields[c][i].y)) {
+                fprintf(stderr,"ERROR: nonfinite checkpoint velocity rank=%d component=%d index=%zu\n",RANK,c,i);
+                MPI_Abort(MPI_COMM_WORLD,1);abort();
+            }
+    }
     cudaCheck(cudaMemcpy(u.x,u_host.x, size, cudaMemcpyHostToDevice),"checkpoint u copy");
     cudaCheck(cudaMemcpy(u.y,u_host.y, size, cudaMemcpyHostToDevice),"MemInfo1_A");
     cudaCheck(cudaMemcpy(u.z,u_host.z, size, cudaMemcpyHostToDevice),"MemInfo1_A");
@@ -312,7 +327,8 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
     flow_statistics stats;
     turnover_history turnovers = {};
     budget_history budget = {};
-    // Restore the last sample and integrals for unchanged full continuation.
+    // Continue sampled/trapezoidal totals only for an unchanged saved experiment;
+    // this also retains the preceding sample across a split sampling interval.
     forcing_restore_histories(&budget,&turnovers);
     FILE *budget_file = open_energy_budget(config);
     prepare_statistics_workspace(config->stats_every > 0 || config->budget_enabled,
@@ -346,7 +362,10 @@ START_RANGE("frcng_Dealias",1)
 	  const double forcing_timer=hit_timing_active() ? hit_timing_now() : 0.0;
 	  hit_gpu_timing_begin(HIT_TIMER_GPU_FORCING_STREAM,compute_stream);
 	//Calc forcing	
-	  if(config->forcing){
+      // The linear Cf term belongs only to negative damping. Passing Cf=0 for
+      // Alvelius removes it from both explicit and implicit RK operators; its
+      // additive vector is inserted into each unshifted RHS below.
+	  if(config->forcing && !forcing_is_alvelius()){
 	    Cf=caclCf(u,AUX,kf,config);
 	  }
 	  else{
@@ -379,7 +398,9 @@ START_RANGE("copyVectorField",1)
     const bool sample_budget = config->budget_enabled && counter % config->budget_every == 0;
     if (sample_statistics || sample_budget) collect_spectral_statistics(u, &stats, sample_budget, kf);
     if (sample_statistics) update_turnovers(&stats, time_elapsed, &turnovers);
-    if (sample_budget) write_energy_budget(budget_file, counter, time_elapsed, Cf, &stats, &budget);
+    // Negative damping can write production now as Cf*forced_power. Alvelius
+    // must wait for accepted dt and generated f, while keeping this same K/eps.
+    if (sample_budget && !forcing_is_alvelius()) write_energy_budget(budget_file, counter, time_elapsed, Cf, &stats, &budget);
     if (config->spectrum_enabled && counter % config->spectrum_every == 0)
         write_energy_spectrum(spectrum_file, u, counter, time_elapsed, config->spectrum_components);
 
@@ -409,7 +430,23 @@ END_RANGE
         fprintf(stderr,"Remaining simulation time is too small for a float timestep\n");
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
-    // Freeze sampled histories before any checkpoint captures this step.
+    // Fdt worked on uw, leaving u as the unshifted starting velocity. Generate
+    // only AFTER endpoint clipping, using absolute counter for reproducibility.
+    // The resulting force remains fixed through all three RK stages.
+    if(forcing_is_alvelius()) {
+        forcing_generate(u,(unsigned long long)counter,dt,sample_budget);
+        forcing_add(r);
+        if(sample_budget) {
+            const double power=forcing_sample_power();
+            flow_statistics budget_stats=stats;
+            // Reuse the existing budget writer: its scalar multiplier is one
+            // because power already contains <u_n.f_n> + dt/2*<f_n^2>. This is
+            // an isolated-force estimator, not exact coupled RK energy input.
+            budget_stats.forced_power=power;
+            write_energy_budget(budget_file,counter,time_elapsed,1.0,&budget_stats,&budget);
+        }
+    }
+    // Freeze the last sampled histories for any checkpoint of this step.
     forcing_capture_histories(&budget,&turnovers);
     diagnostics_timer=hit_timing_active() ? hit_timing_now() : 0.0;
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
@@ -446,7 +483,11 @@ END_RANGE
 START_RANGE("F",6)	
 	const double rhs_2=hit_timing_active() ? hit_timing_now() : 0.0;
 	hit_gpu_timing_begin(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
-	F(u,r,Delta_2); 
+	F(u,r,Delta_2);
+    // F has undone its dealiasing phase shift; add the SAME unshifted f to
+    // the fresh nonlinear RHS. RK3_step_1 consumes the preceding RHS history,
+    // so all current/history uses see this accepted step fixed realization.
+    forcing_add(r);
 	hit_gpu_timing_finish(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
 	if(hit_timing_active()) hit_timing_add(HIT_TIMER_RHS_TOTAL,hit_timing_now()-rhs_2,0);
 END_RANGE
@@ -472,7 +513,11 @@ END_RANGE
 START_RANGE("F",6)
 	const double rhs_3=hit_timing_active() ? hit_timing_now() : 0.0;
 	hit_gpu_timing_begin(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
-	F(u,r,Delta_3); 
+	F(u,r,Delta_3);
+    // F has undone its dealiasing phase shift; add the SAME unshifted f to
+    // the fresh nonlinear RHS. RK3_step_1 consumes the preceding RHS history,
+    // so all current/history uses see this accepted step fixed realization.
+    forcing_add(r);
 	hit_gpu_timing_finish(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
 	if(hit_timing_active()) hit_timing_add(HIT_TIMER_RHS_TOTAL,hit_timing_now()-rhs_3,0);
 END_RANGE
@@ -495,11 +540,15 @@ START_RANGE("projFourier",5)
 	  hit_timing_add(HIT_TIMER_PROJECTION,hit_timing_now()-projection_timer,0);
 END_RANGE
 START_RANGE("imposeSymetry",5)
-	// Direct correction follows completed absolute steps 1000, 2000, ... .
-	// Startup handles fresh fields; retain the historical schedule for legacy.
-	if(directSymmetryEnabled()) {
-	  if((counter+1)%1000==0) directSymmetry(u);
-	} else if(counter%1000==0) imposeSymetry(u);
+    // counter is the pre-step absolute index. Repair after 1000, 2000, ...
+    // completed steps; direct fresh starts were already repaired in setUp.
+    // Legacy scheduling remains available for old-method ground-truth runs.
+    if(forcing_direct_symmetry()) {
+        if((counter+1)%1000==0) directSymmetry(u);
+    } else if(counter%1000==0) imposeSymetry(u);
+    // Finish queued numerical/status checks before advancing the accepted
+    // counter or publishing a checkpoint. nullptr/no generator is a no-op.
+    forcing_complete((unsigned long long)counter);
 END_RANGE	
 	counter++;
         counter_in++;

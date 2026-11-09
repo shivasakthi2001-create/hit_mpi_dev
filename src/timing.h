@@ -26,13 +26,22 @@ enum hit_timing_region {
   HIT_TIMER_CHECKPOINT_NETWORK,
   HIT_TIMER_CHECKPOINT_DISK,
   HIT_TIMER_FINAL_IO,
+  // Plane-repair CPU wall regions separate orchestration, staging and MPI.
   HIT_TIMER_SYMMETRY_TOTAL,
   HIT_TIMER_SYMMETRY_D2H,
   HIT_TIMER_SYMMETRY_MPI,
   HIT_TIMER_SYMMETRY_H2D,
+  // Status/scalar copies and their CPU visibility wait are reported separately.
+  HIT_TIMER_FORCE_STATUS_D2H,
+  HIT_TIMER_FORCE_STATUS_WAIT,
 #ifdef HIT_ENABLE_GPU_TIMING
   HIT_TIMER_GPU_FORCING_STREAM,
+  // CUDA-event intervals distinguish actual force/repair kernels from waits.
+  // This enum block disappears completely in GPU-timing-disabled builds.
   HIT_TIMER_GPU_SYMMETRY,
+  HIT_TIMER_GPU_FORCE_GENERATION,
+  HIT_TIMER_GPU_FORCE_APPLICATION,
+  HIT_TIMER_GPU_FORCE_PRODUCTION,
   HIT_TIMER_GPU_RHS_STREAM,
   HIT_TIMER_GPU_RK_UPDATE,
   HIT_TIMER_GPU_PROJECTION,

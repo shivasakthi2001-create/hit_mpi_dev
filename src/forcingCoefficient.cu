@@ -1,3 +1,5 @@
+// Legacy negative-damping coefficient and velocity-extrema kernels. The runtime
+// controller selects this scalar Cf path or the separate additive Alvelius force.
 #include "turH_cuda.h"
 
 extern int SMCOUNT;
@@ -317,6 +319,9 @@ static __global__ void calcUmaxKernel(const float * __restrict x, const float * 
 #endif
 #endif
 
+// Specialized k_f=2 float sum retained for the old-method regression. Its
+// three-entry x stencil requires slabs at least three entries wide; caclCf
+// chooses the general globally indexed path for narrower slabs/larger bands.
 static __global__ void calcEnergyShellKernel2(float2* ux,float2* uy,float2* uz,float2* t,int ks,int IGLOBAL,int NXSIZE)
 {
     __shared__ float scratch[2][3][3];
@@ -551,6 +556,9 @@ static void calc_energy_shell2(vectorField u,float2* t,int ks)
 }
 
 
+// Q_f=sum_band RFFT_weight*|u_hat/N^3|^2=2*K_f, excluding the mean.
+// Cf=energy_in/Q_f makes instantaneous negative-damping production Cf*Q_f
+// equal the shared target. The compact partial sums reuse the caller AUX array.
 float caclCf(vectorField u,float2* t,int kf, case_config_t *config)
 {
     float energy_loc,energy;
@@ -568,6 +576,8 @@ float caclCf(vectorField u,float2* t,int kf, case_config_t *config)
     }
     cudaCheck(cudaMemcpyAsync(&energy_loc,t,sizeof(float),cudaMemcpyDeviceToHost,compute_stream),"forcing energy D2H");
     cudaCheck(cudaStreamSynchronize(compute_stream),"forcing energy ready");
+    // Only owned modes enter each local sum; all compute ranks need the same
+    // global growth coefficient, including ranks with no forced modes.
     reduceSUM(&energy_loc,&energy);
     const float Cf=ENERGY_IN/energy;
     if(!isfinite(energy) || energy<=0.0f || !isfinite(Cf) || Cf<=0.0f) {
