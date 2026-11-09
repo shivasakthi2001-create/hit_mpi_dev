@@ -1,5 +1,6 @@
 #include "turH.h"
 #include "symmetry.h"
+#include "runtime_parameters.h"
 #include "async_checkpoint.h"
 
 char host_name[MPI_MAX_PROCESSOR_NAME];
@@ -187,6 +188,8 @@ void starSimulation(void){
         if(RANK==0) fprintf(stderr,"ERROR: application.forcing_kf is required and must be an integer in [2,%d] (strict forcing band 0 < |k| < k_f)\n",(int)floor(sqrt(2.0)*NSS/3.0));
         MPI_Abort(MPI_COMM_WORLD,1); abort();
     }
+    // Resolve power/viscosity before diagnostics, dt selection or CUDA setup.
+    configureEnergyInput(&config);
     const int forcing_kf=config_setting_get_int(kf_setting);
     if(RANK==0) printf("# Configured forcing cutoff k_f=%d: 0 < |k| < %d\n",forcing_kf,forcing_kf);
     // Run limits are required: never silently substitute a duration or step count.

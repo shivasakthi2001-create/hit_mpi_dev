@@ -1026,3 +1026,54 @@ validation and the separate random phase-shift change remain deferred.
 - Limitations: this is generator/unchanged-solver validation, not integrated
   Alvelius dynamics, long-run stationarity or a V100 speedup benchmark. Run
   folders and unrelated working changes are excluded from the commit.
+
+## Configure shared injection power and viscosity (change 2; recorded 2026-11-09)
+
+- Commit subject: `Configure shared injection power and viscosity`. Isolated snapshot `two`;
+  source SHA256 matches the completed cluster build/test snapshot.
+- Read optional application.energy_in once, using 1.0 when absent; require a
+  finite, positive, float-representable numeric value even when injection is off.
+  Replace per-translation-unit constants with shared host ENERGY_IN/REYNOLDS;
+  retain the existing float formula
+  Re=(sqrt(2)/3*NSS/RES)^(4/3)*energy_in^(-1/3), nu=1/Re. CUDA wrappers pass the
+  resulting values to their kernels. The runtime helper is the single parser.
+- N=32 checks power 2 and 0.5, disabled injection with power 2, and rejection of
+  zero, negative, overflow, underflow, boolean and string controls. N=512 also
+  runs a short power-2 case: maximum input-power error 1.4153151606244307e-7
+  (tolerance 5e-5), nu=0.0021126698814047397. Disabled injection gives exactly zero
+  input. The default preserves the prior scalar/budget/velocity/probe results.
+- This snapshot retains negative damping; method selection and stochastic RK3
+  integration belong to change 5. No new GPU workspace or timing region is added.
+- Validation executed on 2026-11-06 in AGENTS.md order: N=32 smoke `56015053`
+  COMPLETED (36 s), followed by N=512 production `56018547` COMPLETED (3:57).
+  Smoke: gboe0007, one RTX6000 GPU shared by two compute ranks, one CPU/rank,
+  4000 MiB/CPU. Partition and I/O correctness fixtures oversubscribe explicitly.
+  An unchanged committed baseline ran on the same allocation; no cross-device
+  exact-FFT assumption is made. Optional OpenIB device-init warnings were logged;
+  successful intranode transport completed all MPI tests, not a network benchmark.
+- Production: gvqc0002, two V100 GPUs, two compute ranks, six CPUs/rank,
+  3800 MiB/CPU, `mpirun --bind-to none`, HIT_IO_RANKS=0 and OMP_NUM_THREADS=1.
+  N=512, RES=2, CFL=0.5, forcing_kf=2, max_steps=50, time=0.1, scalar/spectrum/
+  budget cadence 5, 256 probes every step and timing warmup 10. Ground-truth run
+  additionally uses original full ISO512 inputs and scalar cadence 1.
+- CMake Release, CUDA architecture 70, HIT_BUILD_STATISTICS_TESTS=ON, NVTX off.
+  N=32 on/off/GPU-event variants compile and run. N=512 uses host timing for
+  changes 2-4 and all three variants for change 5. Modules: gcc/11.5.0-z7mc,
+  cuda/12.9.1-rccb, openmpi/4.1.8-6xzv and its HDF5/1.14.6-kega module.
+  Per-stage configurations/build logs/manifests describe actual builds; shared
+  CMake cache copies taken at collection describe the final cache only.
+- Default direct-mode scalar/budget CSVs, full state and probes exactly reproduce
+  the prior symmetry baseline. Maximum production spectrum difference from that
+  baseline is 4.3368086899420177e-19; tolerance rtol=1e-12, atol=1e-14.
+  First-50 legacy scalar/budget column strings and every probe sample match the
+  read-only `gound_truth/run-55580608/output` copies exactly; spectra pass that
+  same tolerance. Matching initial undefined budget NaNs compare as strings.
+  HDF5 equality is per-dataset, not whole-container byte identity.
+- Reproduction/evidence: `runs/forcing-split-20261106/` locally and
+  `/work/scratch/jw75jula/hit-forcing-split-20261106` remotely contain snapshot
+  `two`, source/binary hashes, configs, logs and comparison summaries.
+  `bash env.sh two build32`; `sbatch ... job.sh two smoke`; after COMPLETED
+  plus its PASSED marker, `bash env.sh two build512`; `sbatch ... job.sh two production`.
+  Builders serialize through .build.lock and tests run copied per-stage binaries.
+  All smoke/production assertions passed. No run directories or ground truth
+  belong to this commit; Jannis's work is recorded here, not in Paul's file.

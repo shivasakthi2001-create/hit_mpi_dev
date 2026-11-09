@@ -167,8 +167,9 @@ static const int THREADSPERBLOCK_NU=512;
 //static const float REYNOLDS=NSS;
 //static const float ENERGY_IN=powf(sqrt(3.0f)/2.0f*NSS/RES,4.0f)*powf(1.0f/REYNOLDS,3.0f);
 
-static const float ENERGY_IN=1.0f;
-static const float REYNOLDS=powf(sqrt(2.0f)/3.0f*NSS/RES,4.0f/3.0f)*powf(ENERGY_IN,-1.0f/3.0f);
+// Shared host runtime values. CUDA wrappers pass their values to kernels.
+extern float ENERGY_IN;
+extern float REYNOLDS;
 
 
 //Global variables

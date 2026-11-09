@@ -35,6 +35,7 @@ set(HIT_NSS "${_hit_nss_default}" CACHE STRING "Grid resolution (NSS macro)")
 set(HIT_RES "${_hit_res_default}" CACHE STRING "Domain resolution (RES macro)")
 
 set(HIT_CPU_SOURCES
+    src/runtime_parameters.c
     src/async_checkpoint.c
     src/calcT.c
     src/check.c
@@ -189,7 +190,7 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_compile_definitions(probe_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
     target_link_libraries(probe_test PRIVATE
         MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
-    add_executable(statistics_test tests/statistics_test.cu src/statisticsKernels.cu)
+    add_executable(statistics_test tests/statistics_test.cu src/statisticsKernels.cu src/runtime_parameters.c)
     target_include_directories(statistics_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
     target_compile_definitions(statistics_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
