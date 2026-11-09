@@ -145,7 +145,7 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
     mpiCheck(MPI_Bcast(&count,1,MPI_UNSIGNED,0,COMPUTE_COMM),"checkpoint step");
     const double expected_nu=1.0/REYNOLDS;
     if(!isfinite(*time_elapsed) || *time_elapsed<0.0 || count>(unsigned int)INT_MAX ||
-       !isfinite(nu) || nu!=expected_nu) {
+       !isfinite(nu) || !forcing_restart_viscosity(nu)) {
       if(RANK==0)
         fprintf(stderr,"Invalid or incompatible checkpoint metadata in '%s' (time=%.17g, step=%u, nu=%.17g; expected nu=%.17g)\n",
                 filename,*time_elapsed,count,nu,expected_nu);

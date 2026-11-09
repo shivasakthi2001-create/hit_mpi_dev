@@ -4,6 +4,10 @@
 #include "symmetry.h"
 #include <cstring>
 #include <string>
+#include <vector>
+#include <cstdlib>
+#include <cerrno>
+#include <sys/stat.h>
 
 namespace {
 forcing_record current={},saved={};
@@ -58,12 +62,52 @@ void validate_metadata(hid_t dataset) {
     }
     h5ok(H5Tclose(expected));h5ok(H5Tclose(actual));h5ok(H5Sclose(space));
 }
-// This commit supports unchanged continuation. The following restart-policy
-// change will explicitly classify and permit changed experiments.
+// Canonicalize existing prefixes and lexical suffixes so aliases such as
+// checkpoint symlinks and "new/../checkpoints" cannot bypass parent separation.
+std::string canonical_path(const char *path) {
+    std::string prefix=path;std::vector<std::string> suffix;
+    for(;;) {
+        char *resolved=realpath(prefix.c_str(),nullptr);
+        if(resolved) {
+            std::string result=resolved;free(resolved);
+            for(auto it=suffix.rbegin();it!=suffix.rend();++it) {
+                if(it->empty() || *it==".") continue;
+                if(*it=="..") {const size_t slash=result.find_last_of('/');result=slash==0 ? "/" : result.substr(0,slash);}
+                else result+=(result=="/" ? "" : "/")+*it;
+            }
+            return result;
+        }
+        if(errno!=ENOENT && errno!=ENOTDIR) fail("cannot resolve restart output path");
+        const size_t slash=prefix.find_last_of('/');
+        suffix.push_back(slash==std::string::npos ? prefix : prefix.substr(slash+1));
+        prefix=slash==std::string::npos ? "." : slash==0 ? "/" : prefix.substr(0,slash);
+    }
+}
+// Changed/legacy experiments must not truncate the parent's counter, reuse its
+// checkpoint directory, or append/replace an existing diagnostic/final field.
+void protect_new_outputs(const case_config_t *config,const char *restart) {
+    const char *outputs[]={config->statfile,config->budget_file,config->spectrum_file,
+        config->probe_file,config->write_file,config->writeU,config->writeV,config->writeW,
+        config->timing_file,config->restart_file};
+    for(const char *path:outputs) {
+        if(!path || !path[0] || !strcmp(path,"-")) continue;
+        struct stat status;
+        if(lstat(path,&status)==0) {fprintf(stderr,"Existing output: %s\n",path);fail("new experiment requires fresh output paths");}
+        if(errno!=ENOENT && errno!=ENOTDIR) fail("cannot verify new-experiment output path");
+    }
+    if(restart && restart[0] && (config->checkpoints_every>0 || config->checkpoints_write_final)) {
+        const std::string parent=canonical_path(restart);
+        const size_t slash=parent.find_last_of('/');
+        const std::string directory=slash==0 ? "/" : parent.substr(0,slash);
+        if(config->checkpoint_directory && canonical_path(config->checkpoint_directory)==directory)
+            fail("new experiment requires a checkpoint directory separate from its parent");
+    }
+}
+// Admissible changed controls start a new experiment, with warnings and fresh
+// histories; file/grid/schema validity checks are still mandatory.
 void changed(const char *key,double old_value,double new_value) {
-    if(old_value==new_value) return;
-    fprintf(stderr,"Changed checkpoint setting: %s %.17g -> %.17g\n",key,old_value,new_value);
-    fail("checkpoint forcing settings differ; changed-experiment restart support is not enabled");
+    if(old_value==new_value) return;new_experiment=true;
+    if(RANK==0) fprintf(stderr,"WARNING: new experiment: %s changed %.17g -> %.17g\n",key,old_value,new_value);
 }
 }
 
@@ -154,12 +198,22 @@ void forcing_read_metadata(const char *filename) {
     changed("energy_in",saved.energy_in,current.energy_in);changed("symmetry",saved.symmetry,current.symmetry);
     changed("k_max",saved.k_max,current.k_max);changed("k_peak",saved.k_peak,current.k_peak);changed("sigma",saved.sigma,current.sigma);
     changed("seed selector",saved.random_seed,current.random_seed);
-    if(saved.seed!=current.seed) fail("forcing_seed differs from checkpoint; changed-experiment restart support is not enabled");
+    if(saved.seed!=current.seed) {new_experiment=true;if(RANK==0) fprintf(stderr,"WARNING: new experiment: forcing_seed changed %llu -> %llu\n",saved.seed,current.seed);}
+}
+bool forcing_restart_viscosity(double old_nu) {
+    if(old_nu==1.0/REYNOLDS) return true;
+    const float old_power=have_saved ? float(saved.energy_in) : 1.0f;
+    const float old_re=powf(sqrt(2.0f)/3.0f*NSS/RES,4.0f/3.0f)*powf(old_power,-1.0f/3.0f);
+    if(old_nu!=1.0/old_re || (have_saved && saved.energy_in==current.energy_in)) return false;
+    new_experiment=true;
+    if(RANK==0) fprintf(stderr,"WARNING: new experiment: viscosity changed %.17g -> %.17g with energy_in\n",old_nu,1.0/REYNOLDS);
+    return true;
 }
 // Each invocation records its effective controls and parent before diagnostics
 // are opened; exclusive creation prevents replacing an existing record.
 void forcing_provenance(const case_config_t *config,const char *restart) {
     if(RANK!=0 || !configured) return;
+    if(new_experiment) protect_new_outputs(config,restart);
     const std::string name=std::string(config->statfile)+".forcing.txt";
     ensure_output_parent(name.c_str());
     FILE *file=fopen(name.c_str(),"wx");if(!file) fail("forcing provenance exists or cannot be created; choose a fresh output path");

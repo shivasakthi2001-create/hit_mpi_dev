@@ -1138,3 +1138,58 @@ validation and the separate random phase-shift change remain deferred.
   Builders serialize through .build.lock and tests run copied per-stage binaries.
   All smoke/production assertions passed. No run directories or ground truth
   belong to this commit; Jannis's work is recorded here, not in Paul's file.
+
+## Support changed forcing experiments on restart (change 4; recorded 2026-11-09)
+
+- Commit subject: `Support changed forcing experiments on restart`. Isolated snapshot `four`;
+  source SHA256 matches the completed cluster build/test snapshot.
+- Treat admissible changed forcing controls as a new experiment: warn with
+  old/new values, preserve saved absolute clock/counter and velocity, and reset
+  sampled accumulators. Unchanged continuations keep their histories. Accept
+  changed-power viscosity only under the retained old/new power-to-viscosity law;
+  incompatible viscosity/layout/metadata remains an error.
+- Before a new experiment writes output, guard diagnostics, final fields, timing
+  and restart counter paths. Require a checkpoint directory separate from the
+  parent's after canonical/lexical resolution. lstat detects existing files and
+  aliases even when fopen-for-read would not. Per-file checkpoint collision
+  guards remain in place. This closes the previously recorded counter/directory gap.
+- N=32 and N=512 changed-power and changed-cutoff runs warn, keep the parent time
+  and counter, reset accumulation and reproduce an independent identical replay
+  exactly. Existing unchanged full-restart and asynchronous metadata checks pass.
+- N=32 counter, identical checkpoint directory, symlink alias and non-existing
+  child/.. directory aliases all reject without changing parent counter or
+  checkpoint bytes. An incompatible copied viscosity is rejected. These are
+  configuration safety checks, not evidence of long-term flow stationarity.
+- Validation executed on 2026-11-06 in AGENTS.md order: N=32 smoke `56015742`
+  COMPLETED (34 s), followed by N=512 production `56018606` COMPLETED (6:22).
+  Smoke: gboe0007, one RTX6000 GPU shared by two compute ranks, one CPU/rank,
+  4000 MiB/CPU. Partition and I/O correctness fixtures oversubscribe explicitly.
+  An unchanged committed baseline ran on the same allocation; no cross-device
+  exact-FFT assumption is made. Optional OpenIB device-init warnings were logged;
+  successful intranode transport completed all MPI tests, not a network benchmark.
+- Production: gvqc0002, two V100 GPUs, two compute ranks, six CPUs/rank,
+  3800 MiB/CPU, `mpirun --bind-to none`, HIT_IO_RANKS=0 and OMP_NUM_THREADS=1.
+  N=512, RES=2, CFL=0.5, forcing_kf=2, max_steps=50, time=0.1, scalar/spectrum/
+  budget cadence 5, 256 probes every step and timing warmup 10. Ground-truth run
+  additionally uses original full ISO512 inputs and scalar cadence 1.
+- CMake Release, CUDA architecture 70, HIT_BUILD_STATISTICS_TESTS=ON, NVTX off.
+  N=32 on/off/GPU-event variants compile and run. N=512 uses host timing for
+  changes 2-4 and all three variants for change 5. Modules: gcc/11.5.0-z7mc,
+  cuda/12.9.1-rccb, openmpi/4.1.8-6xzv and its HDF5/1.14.6-kega module.
+  Per-stage configurations/build logs/manifests describe actual builds; shared
+  CMake cache copies taken at collection describe the final cache only.
+- Default direct-mode scalar/budget CSVs, full state and probes exactly reproduce
+  the prior symmetry baseline. Maximum production spectrum difference from that
+  baseline is 1.7347234759768071e-18; tolerance rtol=1e-12, atol=1e-14.
+  First-50 legacy scalar/budget column strings and every probe sample match the
+  read-only `gound_truth/run-55580608/output` copies exactly; spectra pass that
+  same tolerance. Matching initial undefined budget NaNs compare as strings.
+  HDF5 equality is per-dataset, not whole-container byte identity.
+- Reproduction/evidence: `runs/forcing-split-20261106/` locally and
+  `/work/scratch/jw75jula/hit-forcing-split-20261106` remotely contain snapshot
+  `four`, source/binary hashes, configs, logs and comparison summaries.
+  `bash env.sh four build32`; `sbatch ... job.sh four smoke`; after COMPLETED
+  plus its PASSED marker, `bash env.sh four build512`; `sbatch ... job.sh four production`.
+  Builders serialize through .build.lock and tests run copied per-stage binaries.
+  All smoke/production assertions passed. No run directories or ground truth
+  belong to this commit; Jannis's work is recorded here, not in Paul's file.

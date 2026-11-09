@@ -76,4 +76,35 @@ if stage>=3:
    out=run('legacy-restart',steps=1,restart=str(legacy))
    assert 'legacy checkpoint has no forcing metadata' in (out.parent/'solver.log').read_text()
 
+
+if stage>=4:
+ # A changed experiment retains the saved absolute clock/counter while resetting
+ # sampled accumulators. Replaying the same parent/settings must be identical.
+ for label,changes in [('power',{'energy_in':'2.0'}),('cutoff',{'forcing_kf':'3'})]:
+  changed=run('changed-'+label,steps=2,restart=str(parent),config_changes=changes)
+  replay=run('replayed-'+label,steps=2,restart=str(parent),config_changes=changes)
+  fields(changed/'raw/fields/final/velocity.h5',replay/'raw/fields/final/velocity.h5')
+  log=(changed.parent/'solver.log').read_text();assert 'WARNING: new experiment:' in log,label
+  stat=list(csv.DictReader((changed/'statistics/flow.csv').open()));budget=list(csv.DictReader((changed/'statistics/energy_budget.csv').open()))
+  assert float(stat[0]['accumulated_turnovers'])==0 and int(budget[0]['step'])==half,label
+  assert float(budget[0]['cumulative_input'])==0 and float(budget[0]['cumulative_dissipation'])==0,label
+  clock=root/(label+'-parent-time.bin');subprocess.run(['h5dump','-d','time','-b','NATIVE','-o',str(clock),str(parent)],stdout=subprocess.DEVNULL,check=True)
+  assert float(stat[0]['time'])==float(np.fromfile(clock,np.float64)[0]),label
+  report['changed-'+label]='warnings, preserved clock/counter, reset histories, exact replay'
+ if n==32:
+  # Path failures must leave both the parent's counter and checkpoint intact.
+  counter=first/'restart/timeCounter.out';before=counter.read_bytes();checkpoint_before=parent.read_bytes()
+  cases=[('counter',{'counter_file':'"'+str(counter)+'"'}),('checkpoint-directory',{'directory':'"'+str(parent.parent)+'"'})]
+  alias=root/'checkpoint-alias';alias.symlink_to(parent.parent,target_is_directory=True)
+  cases.append(('aliased-checkpoint-directory',{'directory':'"'+str(alias)+'"'}))
+  cases.append(('lexical-checkpoint-directory',{'directory':'"'+str(parent.parent/'not-created/..')+'"'}))
+  for label,changes in cases:
+   changes=dict(changes,energy_in='2.0');out=run('collision-'+label,steps=1,restart=str(parent),config_changes=changes,success=False)
+   assert 'new experiment requires' in (out.parent/'solver.log').read_text(),label
+   assert counter.read_bytes()==before and parent.read_bytes()==checkpoint_before,label
+   report['collision-'+label]={'rejected_without_parent_mutation':True}
+  bad=root/'bad-viscosity.h5';subprocess.run([str(fixture),str(parent),str(bad),'bad-viscosity'],check=True)
+  run('invalid-viscosity',steps=1,restart=str(bad),energy=2.,success=False)
+  report['invalid-viscosity']={'rejected':True}
+
 (root/'parameter-summary.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2));print('FORCING_STAGE_CHECKS_PASSED',stage,n)

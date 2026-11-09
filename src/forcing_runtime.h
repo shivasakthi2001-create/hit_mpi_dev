@@ -21,5 +21,6 @@ void forcing_restore_histories(budget_history *,turnover_history *);
 forcing_record forcing_snapshot();
 void forcing_write_metadata(hid_t file,const forcing_record &record);
 void forcing_read_metadata(const char *filename);
+bool forcing_restart_viscosity(double saved_nu);
 void forcing_provenance(const case_config_t *config,const char *restart);
 #endif
