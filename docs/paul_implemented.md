@@ -405,6 +405,77 @@ These tests establish correctness of the configuration migration and supported
 communication paths. They do not establish which path is fastest at production
 scale; that requires controlled timing runs with identical hardware placement.
 
+## 10. Default to GPU-direct MPI and one host checkpoint writer
+
+Commit subject: `Default to GPU-direct MPI and one host checkpoint writer`
+
+### What changed
+
+- Use pipelined CUDA-aware MPI with nonblocking FFT exchanges and one peer
+  per batch in the checked-in case. The Slurm templates request one additional
+  MPI task and default `HIT_IO_RANKS` to 1. That task writes each restart file
+  through serial HDF5 on the host. The JUPITER launcher binds compute ranks and
+  the writer to separate cores and uses host-only UCX transports for the writer.
+- Both launchers accept `HIT_IO_RANKS=0` with a matching task count for
+  synchronous checkpoints. Direct launches continue to select their MPI roles
+  through the environment. An MPI build without CUDA support can use the
+  host-staged exchange in `run.conf`.
+
+### JUPITER benchmark
+
+- Selection evidence from unmodified `7da1c86` on JUPITER, N=512 on four GH200s,
+  job `2839058`: three 50-step repeats with checkpoints at 20, 40, and 50.
+  Median RK step was 443.6 ms with host staging and 33.6 ms with GPU-direct and
+  one writer. The median compute-communicator maximum in checkpoint calls was
+  1.553 s with synchronous GPU-direct and 0.070 s with one writer. One writer
+  had the lowest median Slurm step wall time (11.78 s versus 13.42 s with four).
+  Median checkpoint completion was 0.388 s with one writer and 0.100 s with
+  four. This is a single-node result.
+
+### Validation
+
+- Revalidation on 2026-11-11 from `7da1c86` with the new `run.conf` and launcher.
+  Evidence is in `/e/scratch/training2659/hollmann1/runs/hit-defaults.K228PLCx`
+  on JUPITER. Set `PREVIOUS_RUN` to the sibling `hit-hdf5-7da1c86.uHE554yJ`
+  benchmark directory, then run `bash -l build-defaults.sh 32` and
+  `sbatch --reservation= --parsable verify-defaults.slurm 32 | tee smoke.job`.
+  After completion and `32.PASSED`, `bash -l advance-defaults.sh` builds and
+  submits N=512. The harness invokes the checked-in launcher inside a matching
+  five-task allocation. The control uses four tasks and the previous
+  host-staged case.
+- Release builds use CUDA architecture 90, `HDF5_PREFER_PARALLEL=TRUE`, host
+  timing enabled with 10 warmup steps, GPU-event timing and NVTX disabled.
+  Modules: Stages/2025, GCC/13.3.0, OpenMPI/5.0.5, CUDA/12, HDF5/1.14.5,
+  CMake/3.29.3. On `jpbo-062-15`, ranks 0–3 used one GH200 each on CPU cores
+  0/72/144/216. Rank 4 used CPU core 1 with GPUs hidden. Both runs used RES=2,
+  negative damping and CFL=0.5. Lichtenberg launcher syntax and task counts
+  were checked with a stub MPI launch in WSL.
+- N=32 smoke job `2839455` completed before N=512 job `2839478`. Smoke used
+  24 steps with checkpoints every 12. N=512 used the configured 100-step
+  cadence, stopped after 50 steps, and wrote the final full checkpoint. Both
+  jobs matched the host-staged control exactly for full checkpoint datasets,
+  final fields, probes, scalar statistics and budgets. Maximum spectrum
+  differences were 1.388e-17 and 4.337e-19, respectively, with rtol=1e-12,
+  atol=1e-14. The N=32 restart from step 12 and N=512 25+25 restart reproduced
+  the continuous final state exactly. At N=512 the combined restarted probes,
+  scalar statistics and budgets also matched exactly. Restart spectra differed
+  by at most 8.674e-19 under the same tolerance.
+- In the fresh N=512 run, the communicator maximum RK time was 33.742 ms/step
+  on rank 3 versus 441.367 ms/step on rank 2 for the control. Maximum compute
+  checkpoint call time was 30.409 ms on rank 2 versus 504.340 ms on rank 3.
+  The one host writer acknowledged completion after 0.419 s.
+- Compared the first 50 steps with read-only `gound_truth/run-55580608`.
+  The configured reduced-input/direct-start case differs from the stored
+  full-input/legacy-start case, as does the host-staged control. Peak absolute
+  TKE difference was 0.10750905. A separate legacy-input/start run matched
+  scalar statistics and spectra within rtol=1e-12, atol=1e-14, and matched
+  probe velocities, times, steps, dt and phase shifts exactly. Probe positions
+  differ at rounding scale and budget derivative/residual differences reached
+  2.786e-12, exceeding the comparison tolerance. Job `2839058` reproduced
+  these historical differences before the defaults changed. Strict historical
+  validation remains open. Stored final fields are outside the first-50-step
+  window.
+
 ## Validation inventory and evidence level
 
 | Area | Validation mechanism | Expected/recorded finding | Evidence status |

@@ -172,19 +172,20 @@ options.
 
 ### Dedicated checkpoint writer
 
-Set `HIT_IO_RANKS=1` and launch one more MPI task than GPU/compute ranks to put
-the last world rank into a shared I/O communicator. For the two-GPU template:
+The checked-in `run.conf` uses nonblocking CUDA-aware MPI for FFT exchanges.
+Both Slurm templates launch one compute rank per GPU and one shared host
+checkpoint writer. On JUPITER, submit from the job directory with `run.conf`
+and point `HIT_EXECUTABLE` at the JUPITER build:
 
 ```sh
-sbatch \
-  --ntasks=3 \
-  --chdir=/work/scratch/$USER/hit512/segment-001 \
-  --export=ALL,HIT_EXECUTABLE=$PWD/build/hitMPI,HIT_IO_RANKS=1 \
-  scripts/lichtenberg-2gpu.slurm
+sbatch --account=YOUR_ACCOUNT \
+  --export=ALL,HIT_EXECUTABLE=/absolute/path/to/hitMPI \
+  /absolute/path/to/scripts/jupiter-4gpu.slurm
 ```
 
-The two compute ranks continue to use the two GPUs. The third rank does not
-initialize CUDA; it receives each checkpoint and writes the single HDF5 file.
+The last rank receives each checkpoint and writes the single HDF5 file.
+The JUPITER template hides GPUs from the writer and uses host UCX transports
+for that rank. The writer uses serial HDF5 for the shared file.
 Each compute rank owns one pinned snapshot buffer and at most one checkpoint is
 in flight. When another checkpoint is due, the solver waits for the preceding
 write before reusing that buffer. This bounds memory use and prevents an
@@ -205,7 +206,8 @@ sbatch \
 ```
 
 World ranks 0 and 1 are compute ranks; ranks 2 and 3 are their respective
-writers. This one-post-rank-per-GPU layout is the recommended checkpoint setup.
+writers. On JUPITER, use `--ntasks=8` and `HIT_IO_RANKS=4` for the equivalent
+one-writer-per-GPU layout on four GPUs.
 The more general mapping remains available for future postprocessing work. For
 two post ranks per GPU, use six tasks and four I/O ranks:
 
@@ -227,9 +229,11 @@ intended Juelich GPU deployment. Rank placement should keep every compute rank
 and its assigned post ranks in the same node/GPU affinity group when the target
 launcher supports it.
 
-Without `HIT_IO_RANKS` (or with it set to `0`), the existing synchronous
-checkpoint path and the original task count are unchanged. Final result output
-is still synchronous; this first split applies only to restart checkpoints.
+To use synchronous checkpoints with a template, set `HIT_IO_RANKS=0` and set
+`--ntasks` to the GPU count. A direct `mpirun` or `srun` invocation also uses
+synchronous checkpoints when `HIT_IO_RANKS` is unset. For MPI builds without
+CUDA support, set `pipeline=false` and `transfer="host_staged"` in `run.conf`.
+Final result output is synchronous in every writer layout.
 
 ## Suggested next iterations
 
