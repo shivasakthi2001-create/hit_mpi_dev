@@ -49,7 +49,11 @@ static const char *region_names[HIT_TIMER_COUNT] = {
   "symmetry_mpi",
   "symmetry_h2d",
   "force_status_d2h",
-  "force_status_wait"
+  "force_status_wait",
+  "correlation_total",
+  "correlation_mpi",
+  "correlation_wait",
+  "correlation_output"
 #ifdef HIT_ENABLE_GPU_TIMING
   ,"gpu_forcing_stream",
   "gpu_symmetry",
@@ -60,7 +64,11 @@ static const char *region_names[HIT_TIMER_COUNT] = {
   "gpu_force_production",
   "gpu_rhs_stream",
   "gpu_rk_update",
-  "gpu_projection"
+  "gpu_projection",
+  "gpu_correlation_reduce",
+  "gpu_correlation_ifft",
+  "gpu_correlation_d2h",
+  "gpu_correlation_h2d"
 #endif
 };
 

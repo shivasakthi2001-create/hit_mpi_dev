@@ -122,7 +122,9 @@ std::string canonical_path(const char *path) {
 void protect_new_outputs(const case_config_t *config,const char *restart) {
     const char *outputs[]={config->statfile,config->budget_file,config->spectrum_file,
         config->probe_file,config->write_file,config->writeU,config->writeV,config->writeW,
-        config->timing_file,config->restart_file};
+        config->timing_file,config->restart_file,
+          config->correlation_enabled ? config->correlation_file : NULL,
+          config->correlation_enabled ? config->directional_spectrum_file : NULL};
     for(const char *path:outputs) {
         if(!path || !path[0] || !strcmp(path,"-")) continue;
         struct stat status;

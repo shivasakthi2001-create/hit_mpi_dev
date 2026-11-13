@@ -559,3 +559,73 @@ averages original pairs, preserves zero mean, and repeats after each 1000
 completed steps. The Nyquist plane is removed by the existing dealiasing rule.
 Legacy repair remains selectable for the old-method preservation regression.
 See docs/alvelius_forcing_decisions.md for the agreed staged test order.
+
+## Directional spatial velocity correlations
+
+`application.directional_correlation` is independent of scalar statistics,
+energy spectra, budgets and probes, and is disabled by default:
+
+```text
+directional_correlation:
+{
+  enabled = false;
+  every = 5;
+  file = "statistics/directional_correlation.csv";
+  spectrum_file = "statistics/directional_spectrum.csv";
+};
+```
+
+When enabled, sample the unshifted starting Fourier velocity after dealiasing,
+before the first nonlinear RHS, at global steps divisible by `every`. There is
+no temporal accumulation and no change to the evolving velocity. Absent/off
+allocates no correlation workspace, creates no correlation files, and performs
+no correlation kernels, transforms, copies or MPI collectives.
+
+The nine autocovariances are C_ii(r e_a) = <u_i'(x) u_i'(x+r e_a)>_x, for
+velocity components i=u,v,w and separation axes a=x,y,z. Output includes the
+covariance, its normalization rho=C(r)/C(0), and integer-grid separations
+r=2*pi*lag/N, lag=0..N/2. A zero-variance component has C=0 and rho=NaN.
+No isotropy, spatial-mean-zero, or solenoidality assumption is needed for the
+power calculation; the complete k=0 mode is explicitly omitted. An axis-DC
+bin still contains fluctuations with nonzero perpendicular wavenumbers.
+
+Fourier storage is [local kx][global ky][kz>=0]. Global kx is local_x+IGLOBAL;
+physical-space y slabs must not be substituted. A stored interior kz mode
+represents an omitted partner (-kx,-ky,-kz), whose power is deposited into the
+MIRRORED 1D bin for each axis. Boundary planes kz=0 and kz=N/2 have no omitted
+partner and are not doubled. A compact reduction over COMPUTE_COMM gives rank
+zero all nine COMPLETE length-N signed power spectra. Only that owner executes
+nine local batched 1D inverse cuFFT transforms. Thus no rank performs an x-iFFT
+on a partial x slab; no distributed 3D FFT or volume-sized transpose is added.
+
+For a normalized Fourier coefficient a(k)=u_hat(k)/N^3, the signed marginal is
+P_i^(a)(q)=sum_(k_a=q)|a_i(k)|^2, excluding k=0. It is power, not half-energy:
+summing any directional component spectrum gives that component variance.
+The unnormalized cuFFT inverse gives C directly; no additional division by N.
+The spectrum CSV retains all N signed bins, including axis DC and Nyquist.
+
+Both output paths resolve under application.output.root. Files are created
+exclusively; unchanged restarts use fresh paths and can be concatenated in
+post-processing by their absolute step/time. There is no accumulated correlation
+state to checkpoint. Existing outputs are never appended or overwritten.
+
+At N=512, every enabled rank has 2.25 MiB block-histogram scratch plus 36 KiB
+local powers and 36 KiB pinned host powers. Rank zero additionally holds 72 KiB
+complex GPU data, 72 KiB pinned host results, and the cuFFT plan/workspace (size
+chosen by cuFFT). Host recorder vectors are allocated once. Default-off has none
+of these allocations. No buffers are allocated/freed per sample. For larger
+N, a global histogram fallback avoids exceeding the shared-memory launch limit.
+
+Timing uses correlation_total, correlation_mpi, correlation_wait (host visibility
+wait including queued GPU work), and correlation_output. GPU-event builds also
+separate gpu_correlation_reduce, gpu_correlation_ifft, gpu_correlation_d2h and
+gpu_correlation_h2d. These overlap existing diagnostics/step regions and are not
+additive. Timing-disabled compilation removes the instrumentation.
+
+Analytic test: build with HIT_BUILD_STATISTICS_TESTS=ON and run
+`mpirun -np 1/2/4 ./directional_correlation_test`. It covers oblique modes,
+nonzero means, x-slab partners, kz=0, Nyquist, zero fields, all signed bins and
+all periodic lags, repeated calls and byte-identical input preservation.
+`tests/directional_correlation_reference.py` additionally compares exported
+spectra/correlations with NumPy and (N=32) direct periodic physical products.
+Full validation status and commands are recorded in docs/jannis_implemented.md.

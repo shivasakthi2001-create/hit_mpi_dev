@@ -148,6 +148,8 @@ typedef struct case_config_t {
   int timing_enabled;
   int gpu_timing_enabled;
   int timing_warmup_steps;
+  int correlation_enabled, correlation_every;
+  const char *correlation_file, *directional_spectrum_file;
 } case_config_t;
 
 #include "probes.h"

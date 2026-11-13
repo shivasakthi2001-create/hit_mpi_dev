@@ -1,5 +1,6 @@
 
 #include "turH.h"
+#include "directionalCorrelation.h"
 #include "symmetry.h"
 #include "async_checkpoint.h"
 // Runtime forcing supplies method selection, frozen RHS coefficients and the
@@ -323,6 +324,7 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
 
     FILE *statistics_file = open_statistics(config);
     FILE *spectrum_file = open_energy_spectrum(config);
+    directional_correlation_recorder *correlation = open_directional_correlation(config);
     probe_recorder *probes = open_probes(config);
     flow_statistics stats;
     turnover_history turnovers = {};
@@ -403,6 +405,8 @@ START_RANGE("copyVectorField",1)
     if (sample_budget && !forcing_is_alvelius()) write_energy_budget(budget_file, counter, time_elapsed, Cf, &stats, &budget);
     if (config->spectrum_enabled && counter % config->spectrum_every == 0)
         write_energy_spectrum(spectrum_file, u, counter, time_elapsed, config->spectrum_components);
+    if (correlation && counter % config->correlation_every == 0)
+        sample_directional_correlation(correlation,u,counter,time_elapsed);
 
 	copyVectorField(uw,u);	
 END_RANGE
@@ -604,6 +608,7 @@ timer = MPI_Wtime()-timer;
 	}
     close_probes(probes);
     close_statistics(statistics_file);
+    close_directional_correlation(correlation);
     close_statistics(spectrum_file);
     close_statistics(budget_file);
     const double statistics_cleanup_start=hit_timing_active() ? hit_timing_now() : 0.0;

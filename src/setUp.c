@@ -1,4 +1,5 @@
 #include "turH.h"
+#include "directionalCorrelation.h"
 #include "symmetry.h"
 #include "async_checkpoint.h"
 // Configure forcing/viscosity before device setup, then initialize selected
@@ -380,6 +381,8 @@ void starSimulation(void){
     config_lookup_int(&config, "application.probes.interpolation_order", &case_config.probe_order);
     const std::string probe_file_path = resolve_output_path(output_root_value, probe_file_value);
     case_config.probe_file = probe_file_path.c_str();
+
+    configure_directional_correlation(&config,&case_config,output_root_value);
 
 	// Initialize CUDA/FFT resources after validating the configuration.
     setUp();

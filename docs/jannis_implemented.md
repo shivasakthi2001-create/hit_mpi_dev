@@ -1463,3 +1463,220 @@ Historical record: this section and the following comment-pass record describe t
   Builders serialize through .build.lock and tests run copied per-stage binaries.
   All smoke/production assertions passed. No run directories or ground truth
   belong to this commit; Jannis's work is recorded here, not in Paul's file.
+
+## Add directional spatial velocity correlations (2026-11-11; accepted 2026-11-13)
+
+- Intended commit subject: `Add optional directional spatial velocity correlations`.
+  Implementation is in the working tree; no commit or push requested.
+- Added independent application.directional_correlation enabled/every/file and
+  spectrum_file settings, default off. Enabled snapshots write signed 1D power
+  spectra and all nine component/axis covariance and normalized curves; inverse
+  FFTs run inside the solver. Physical-space sampling/fields are not modified.
+- Spectral x slabs use IGLOBAL; omitted RFFT partners go into mirrored signed
+  bins. COMPUTE_COMM reduction gives rank zero complete contiguous length-N
+  vectors before batched local inverse cuFFT. No transform uses a partial slab.
+  Means are excluded via the full zero mode, not by deleting directional DC.
+- Persistent O(N) histograms/FFT buffers avoid sample-time allocations. At N=512,
+  partials are 2.25 MiB/rank, with 36 KiB local GPU powers and 36 KiB pinned powers;
+  root adds 72 KiB complex GPU and pinned output each plus cuFFT workspace.
+  Disabled settings do not allocate or execute the diagnostic. File creation is
+  exclusive, output-root aware and included in changed-experiment path guards;
+  restart samples use absolute counters with fresh output paths, no accumulators.
+- Timers separate correlation orchestration, MPI, host visibility wait and output;
+  optional asynchronous CUDA events separate kernels, local iFFT, H2D and D2H.
+  Disabled timing compiles away; all reports retain communicator rank maxima.
+- Validation prepared in runs/directional-correlation-20261111 and cluster
+  /work/scratch/jw75jula/hit-directional-correlation-20261111. Source SHA256 manifest
+  and configs accompany the jobs. N=32 solver/analytic-test compilation passed
+  (gcc 11.5.0, CUDA 12.9.1, OpenMPI 4.1.8, HDF5 1.14.6, Release, CUDA arch 70).
+  Smoke job 56207811 is queued: one NVIDIA GPU, two compute ranks, one CPU/rank,
+  4000 MiB/CPU, 15-minute limit; analytic partitions 1/2/4 share that GPU for correctness only.
+  GPU execution has NOT passed yet. N=512 must wait for this smoke to pass.
+- Planned checks: both forcing methods; independent flag/cadence; all timing
+  builds; asynchronous IO communicator; unchanged restart; malformed configs;
+  disabled/enabled preservation against 7da1c86; NumPy/direct spatial reference;
+  original run-55580608 first50 scalar/budget/probe exactness and spectrum
+  rtol=1e-12, atol=1e-14. No measured overhead or numerical-validation claim yet.
+- All three final N=32 variants (timing off/on/GPU-event) compile successfully;
+  no N=512 build/run has executed. CPU-only Fourier identity checks at N=16/32
+  agree with direct periodic products to maximum 4.440892098500626e-16; this
+  verifies the derivation, not CUDA/MPI execution. Production job 56207940 is
+  queued afterok:56207811 and also requires smoke-passed.txt before it builds or
+  executes N=512. It requests two V100s, two compute ranks, six CPU/rank and
+  3800 MiB/CPU, 30 minutes. At 15:57 CET Slurm estimates 16:27 for smoke (subject
+  to change); production remains dependency-blocked. Numerical validation and
+  overhead measurements remain pending. Original two-turnover jobs are unchanged.
+- Validation update (2026-11-11, 16:44 CET): smoke 56207811 failed after 6 s
+  on gaoc0003 before the solver ran: the compute-node module search tree did
+  not expose the recorded GCC/CUDA/OpenMPI/HDF5 modules. No numerical test
+  executed. Dependent production 56207940 was cancelled without execution.
+  Validation launchers now select the build's generic RHEL9 module tree
+  /shared/spmodules_2026_01/linux-rhel9-x86_64/Core, bypass stale Lmod caches,
+  and require nvd&avx512 nodes matching the previously validated platform.
+  Replacement smoke 56210962 and production 56210963 (afterok:56210962) are
+  queued. Numerical validation remains pending; no solver source changed
+  in response to this environment failure. The long forcing runs are untouched.
+- Validation update (2026-11-12): replacement smoke 56210962 failed before
+  numerical execution on ghqd0002 (11 s): cmake is installed on the login node
+  but absent from the compute-node system PATH. Modules now explicitly include
+  cmake/3.31.9-btkq and gmake/4.4.1-go4y; CMake receives the resolved shared make
+  executable rather than the cached login-node /usr/bin/gmake path. Solver
+  source/compile flags are unchanged. Production 56210963 was cancelled without
+  execution. Requeued smoke 56242055 and afterok-dependent V100 production
+  56242056; numerical validation is still pending, not passed.
+- N=32 GPU validation PASSED (job 56242055, gboe0005, RTX6000). All
+  timing variants built on the allocation with explicit CMake/gmake modules.
+  Analytic CUDA/MPI fixture passed on 1/2/4 shared-GPU ranks; both forcing methods,
+  default-off and absent group, independent cadence/other-diagnostics-off,
+  asynchronous IO and continuous versus resumed state checks passed. Scalar
+  and budget CSVs, full state/metadata and probes were exact against the same-
+  allocation 7da1c86 baseline; spectra satisfied rtol=1e-12 atol=1e-14.
+  Every exported signed spectrum and real covariance curve matched NumPy;
+  direct physical-product maximum errors: 3.552713678800501e-15 (negative damping)
+  and 7.993605777301127e-15 (Alvelius). Imaginary inverse residuals up to
+  1.1841535907386458e-7 reflect evolved float conjugacy errors and are reported
+  separately; exported real covariance agrees with direct physical products.
+  N=512 production 56242056 is now eligible but pending priority; it has NOT
+  passed. Required full validation remains incomplete. Evidence downloaded to
+  runs/directional-correlation-20261111/smoke-summary.json and validation log.
+
+## Directional correlation validation follow-up (2026-11-13)
+
+- Production update (2026-11-13): job56242056 ran on gvqc0002 for5:55
+  and failed in the independent reference reader after the negative-damping
+  enabled/disabled scalar/budget/state/metadata/probe preservation checks passed.
+  h5dump temporary export supplied only512MiB rather than the dataset's514MiB,
+  so NumPy could not reshape it. Actual HDF5 datasets have correct shape
+  (512,512,514), verified read-only. No covariance tolerance was changed.
+  Reference reader now validates shape/type and reads complete float32 arrays
+  directly through HDF5, avoiding temporary binary exports. Both existing
+  N32 reference cases rechecked with unchanged errors; the new N512 reader
+  matches a complete scratch h5dump export exactly. Solver sources/binaries
+  are unchanged. Production resume job56276764 reuses completed cases only after
+  exact config/exit-state checks and repeats comparisons, then runs all remaining
+  cases. Full N512/ground-truth validation remains pending. Evidence:
+  runs/directional-correlation-20261111/reader-recheck-20261113.json and original
+  validation-56242056.log. Long Alvelius job56118625 remains unchanged/pending.
+- At the user's request, queued a fresh complete N512 redo on2026-11-13:
+  job56278053 replaces pending resume job56276764 (cancelled after successful
+  submission). HIT_VALIDATION_RESUME is explicitly empty; solver trajectories
+  and all output comparisons rerun from scratch, with the corrected direct-HDF5
+  reference reader. The N32 smoke pass remains valid; no solver source changed.
+  This job is queued, not numerically validated. The Alvelius long job56118625
+  remains untouched. A test-only Slurm estimate for a new29min two-V100 job
+  returned2026-11-19 09:42:13 CET; it did not submit an Alvelius segment chain.
+
+## Validate directional correlations on JUPITER (2026-11-13; accepted)
+
+- User approved up to216 core-hours before access/submission: one288-core
+  GH200 node for up to15min N32 plus30min N512. Training account training2659,
+  user weckesser1. Quota read-only check showed141737.84 core-hours available.
+- Isolated scratch root /e/scratch/training2659/weckesser1/hit-correlation-20261113;
+  sources/baseline/inputs and readonly run-55580608 output copies SHA256 recorded.
+  /e/scratch is compute-accessible; the login-only /p/scratch path is not used.
+  Current modified source plus parent409838a baseline built natively on ARM
+  with CUDA arch90, Release, GCC13.3.0, OpenMPI5.0.5, CUDA12.6, HDF5 1.14.5,
+  CMake3.30.3, Stages/2025 (the existing JUPITER launcher software stack).
+  All N32 timing off/on/GPU variants and analytic fixture compile successfully.
+- Queued smoke2879373 (15min); N512 has NOT been submitted or built yet.
+  Tests use four compute ranks, analytic partitions1/2/4, and one writer in
+  the IO fixture. Production will use four compute ranks plus one host writer,
+  with fixed NUMA-local CPU affinity and GPU-direct nonblocking communication.
+- Independent reference uses the module-provided h5py/HDF5 reader, validates
+  float32 dataset shape, and retains the same NumPy/direct-product tolerances.
+  Same-platform old/new preservation is checked exactly where existing tests
+  require it. Historical V100 comparisons are separately reported with exactness
+  and original1e-12/1e-14 tolerance errors; cross-platform differences will NOT
+  be labeled a passed strict historical regression or normalized away.
+- Evidence and launchers: runs/jupiter-correlation-20261113. No completed GPU
+  numerical validation or measured performance claim at this point. No source
+  commit/push or change to the Lichtenberg jobs.
+
+- N32 completed: JUPITER job2879373, node jpbo-011-18, 172s allocation,
+  288 billed cores =13.76 core-hours. Full smoke suite PASSED: analytic GPU
+  fixture on1/2/4 MPI ranks; both forcing methods; enabled/disabled/missing
+  group; independent cadence; timing off/on/GPU; asynchronous writer; continuous
+  versus resumed state/output; invalid type/cadence/path rejection.
+  Scalar/budget/final state/metadata/probes match the native parent exactly;
+  shell-spectrum maximum error1.39e-17 within existing1e-12/1e-14 tolerance.
+  Direct physical-product covariance errors <=5.61e-16; NumPy iFFT covariance
+  errors <=2.23e-16, normalized correlation <=9.44e-16. Tiny evolved-field
+  imaginary residual is reported separately (<=8.98e-9), not hidden in tolerance.
+- Commands: ssh jupiter 'cd /e/scratch/training2659/weckesser1/hit-correlation-20261113;
+  bash build.sh 32'; sbatch --parsable --time=00:15:00 job.sh smoke.
+  Only after smoke-passed.txt=PASSED: bash build.sh 512;
+  sbatch --parsable --time=00:30:00 job.sh production (job2879457).
+- First N512 allocation2879457 ended after205s (16.40 core-hours) in the
+  historical-comparison harness: it incorrectly expected50 energy-budget rows,
+  although budget.every=5 produces10 rows. All analytic, independent correlation,
+  same-platform preservation and timing-variant cases had completed successfully
+  before that assertion. Corrected only the harness expectation (flow50,budget10).
+  Resume job2879599 rechecks source hashes, cached config/exit/outputs, analytic
+  tests and numerical comparisons before running the remaining native baseline
+  control. No solver change or tolerance relaxation. Full result remains pending.
+
+- JUPITER validation finished: resume2879599 COMPLETED,160s/12.80 core-hours,
+  node jpbo-012-48. Total including the failed harness attempt:537 allocated
+  seconds *288 cores /3600 =42.96 core-hours (approved limit216). No further
+  jobs submitted. Evidence downloaded to runs/jupiter-correlation-20261113:
+  smoke-summary.json, production-summary.json, result.json, accounting.txt,
+  configs, compile logs, analytic/solver logs, statistics, timing CSVs and job
+  provenance. Full velocity/checkpoint files remain in the isolated scratch root.
+- N512 directional correlation checks PASSED for both forcing methods at
+  steps0,5,...45; analytic CUDA fixtures on2/4 MPI ranks passed every signed bin
+  and lag. Independent NumPy spectral projection plus1D iFFT maximum errors:
+  power2.765e-14, covariance6.218e-14, normalized correlation1.201e-14.
+  Tolerances remain power rtol2e-12/atol2e-13; covariance/rho
+  rtol2e-11/atol2e-12. Direct physical products are checked atN32, notN512;
+  the latter reference uses saved full checkpoint Fourier fields. Imaginary
+  residual <=3.33e-10 is separately reported. Layout: four GH200 compute GPUs
+  on one node, four compute ranks plus one CPU writer, GPU-direct nonblocking
+  pipeline, batch_peers1. Fixed NUMA-local CPU binding; original production
+  N512/RES2/CFL0.5, diagnostics every5, probes every1, first50steps.
+- Same-platform native parent409838a versus modified solver: scalar CSV,
+  budget CSV, final velocity/state/metadata and probe datasets EXACT with
+  correlation enabled or disabled, both forcings and all three timing builds.
+  Shell spectra within existing1e-12/1e-14 tolerance. Original full-field input
+  control also matches native old executable exactly for those exact outputs.
+- Historical ground-truth source remains readonly gound_truth/run-55580608.
+  Strict historical V100 regression DID NOT PASS on JUPITER: scalar values
+  differ only by rounding (TKE <=2.23e-15; all scalar columns pass existing
+  tolerance), shell energy <=8.68e-19, probe velocity/time/dt/step/phase exact,
+  positions differ <=1.12e-16. Differenced budget dk_dt/residual amplify the
+  roundoff to2.786e-12, exceeding the existing1e-12/1e-14 comparison for some
+  entries. No tolerance relaxed or reference normalized. Native old/new exact
+  agreement demonstrates no diagnostic-induced solver change on JUPITER, but
+  cannot replace the required strict V100 regression. Overall status explicitly
+  CORRELATION_PASSED_HISTORICAL_DIFF; Lichtenberg N512 job56278053 remains the
+  pending historical-platform check. Feature is not declared ready to commit.
+- Measured short-run timings (max over compute ranks; warmup10): correlation
+  disabled RK33.7597ms/step (rank1), enabled38.0309ms/step (rank2), correlation
+  total21.6094ms/sample (rank0, eight measured samples), MPI11.1834ms/sample
+  (rank2), output2.55391ms/sample (rank0). GPU-timed local iFFT0.005684ms/sample
+  (rank0). Regions overlap and must not be added. Matched enabled cases with
+  identical checkpoint/output cadence took10.7004s timing-on,10.6161s off,
+  10.6689s GPU-timing on from launcher start to exit; observed on/off difference
+  +0.79%. These are single short sequential validation measurements including
+  startup/final writes, not a reliable speedup/overhead benchmark. Raw per-rank
+  maxima/responsible ranks retained in result/performance/timings.csv and result.json.
+- Resume command: sbatch --parsable --time=00:30:00
+  --export=ALL,HIT_VALIDATION_RESUME=cases512-1 job.sh production.
+  All solver sources remain as originally snapshotted; no commit/push performed.
+  Lichtenberg long Alvelius job56118625 and correlation job56278053 untouched.
+
+## Accept directional correlation validation for commit (2026-11-13)
+
+- Commit subject: `Add optional directional spatial velocity correlations`.
+- User explicitly instructed: "take this as passed and comit the changes" after
+  reviewing the JUPITER N32/N512 results and historical-platform differences.
+  The user accepts the completed JUPITER validation as sufficient for this commit,
+  overriding the requirement to await a strict historical V100 pass for this change.
+- Accepted result: analytic/direct-product and checkpoint-reference correlation
+  checks pass for both forcing methods; unaffected solver outputs match the native
+  parent exactly on JUPITER. Historical V100 differences and their measured errors
+  remain recorded above; acceptance does not turn them into an exact-match result.
+  No tests, tolerances, ground-truth data or solver behavior changed for acceptance.
+- Commit includes the diagnostic, independent runtime flag, output protection,
+  timing regions, analytic/reference tests and directly related documentation.
+  Run directories, unrelated working files and operational Alvelius extension notes
+  are excluded. No push requested. The queued Lichtenberg jobs remain untouched.

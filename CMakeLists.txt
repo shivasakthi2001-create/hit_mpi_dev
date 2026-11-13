@@ -55,6 +55,7 @@ set(HIT_CPU_SOURCES
     src/RK3.c
     src/setUp.c
     src/statistics.c
+    src/directionalCorrelation.c
     src/timing.c
     src/probes.c)
 set(HIT_CUDA_SOURCES
@@ -74,6 +75,7 @@ set(HIT_CUDA_SOURCES
     src/RK3_kernels.cu
     src/routineCheck.cu
     src/statisticsKernels.cu
+    src/directionalCorrelation.cu
     src/probeKernels.cu
     src/transpose_kernels.cu)
 
@@ -222,4 +224,16 @@ if(HIT_BUILD_STATISTICS_TESTS)
     add_executable(forcing_metadata_fixture tests/forcing_metadata_fixture.cpp)
     target_include_directories(forcing_metadata_fixture PRIVATE ${HDF5_INCLUDE_DIRS})
     target_link_libraries(forcing_metadata_fixture PRIVATE ${HDF5_LIBRARIES})
+endif()
+
+# Analytic directional covariance test uses the exact production CUDA backend.
+if(HIT_BUILD_STATISTICS_TESTS)
+    add_executable(directional_correlation_test
+        tests/directional_correlation_test.cu src/directionalCorrelation.cu)
+    target_include_directories(directional_correlation_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
+    target_compile_definitions(directional_correlation_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_link_libraries(directional_correlation_test PRIVATE
+        MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
+    set_target_properties(directional_correlation_test PROPERTIES LINKER_LANGUAGE CXX)
 endif()
