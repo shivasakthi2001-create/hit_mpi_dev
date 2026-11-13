@@ -139,6 +139,9 @@ typedef struct case_config_t {
   int checkpoints_every;
   int checkpoints_write_final;
   int checkpoints_reduced;
+  int checkpoints_overwrite;
+  int snapshots_enabled, snapshots_every;
+  const char *checkpoint_file, *snapshot_directory;
   int max_steps; // Maximum additional full steps in this invocation.
   const char *checkpoint_directory;
   const char *restart_file;

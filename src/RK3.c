@@ -189,7 +189,7 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
   
 
 
-static void write_checkpoint(vectorField u,int counter,double time_elapsed,const char* folder,bool reduced){
+static void write_checkpoint(vectorField u,int counter,double time_elapsed,const checkpoint_targets &targets,bool reduced){
 
     vectorField u_host;
 
@@ -210,42 +210,18 @@ static void write_checkpoint(vectorField u,int counter,double time_elapsed,const
                     3ull*(unsigned long long)size);
    const double disk_start=checkpoint_timed ? hit_timing_now() : 0.0;
    
-   char filename[256], temporary[272];
-   char filenumber[256];
-   const size_t folder_length=strlen(folder);
-   const char *separator=(folder_length && folder[folder_length-1]!='/' && folder[folder_length-1]!='\\') ? "/" : "";
-   sprintf(filenumber,reduced ? "checkpoint.%08d.reduced.h5" : "checkpoint.%08d.h5",counter);
-   if(snprintf(filename,sizeof(filename),"%s%s%s",folder,separator,filenumber)>=(int)sizeof(filename)) {
-     fprintf(stderr,"Checkpoint output path is too long\n");
-     MPI_Abort(MPI_COMM_WORLD,1); abort();
-   }
-   if(snprintf(temporary,sizeof(temporary),"%s.tmp",filename)>=(int)sizeof(temporary)) {
-     fprintf(stderr,"Checkpoint temporary path is too long\n");
-     MPI_Abort(MPI_COMM_WORLD,1); abort();
-   }
-   if(RANK==0) {
-     ensure_output_parent(filename);
-     struct stat existing;
-     if(stat(filename,&existing)==0) {
-       fprintf(stderr,"Checkpoint already exists: %s\n",filename);
-       MPI_Abort(MPI_COMM_WORLD,1); abort();
-     }
-   }
-   mpiCheck(MPI_Barrier(COMPUTE_COMM),"create checkpoint output directory");
-   if(RANK==0){
-    printf("\nWriting checkpoint: %s", filename);
-   }
-   
-   
+   const char *filename=targets.filename;
+   char temporary[528];
+   snprintf(temporary,sizeof(temporary),"%s.tmp",filename);
+   if(RANK==0) prepare_checkpoint_output(targets);
+   mpiCheck(MPI_Barrier(COMPUTE_COMM),"prepare checkpoint output");
+   if(RANK==0) printf("\nWriting checkpoint: %s",filename);
    double nu=1.0/REYNOLDS;
    if(reduced)
      mpiCheck(wrte_parallel_float_reduced(temporary,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write reduced checkpoint");
    else
      mpiCheck(wrte_parallel_float_all(temporary,u_host,time_elapsed,nu,(unsigned int)counter,NX,NY,2*NZ,RANK,SIZE),"write checkpoint");
-   if(RANK==0 && rename(temporary,filename)!=0) {
-     fprintf(stderr,"Cannot finalize checkpoint '%s': %s\n",filename,strerror(errno));
-     MPI_Abort(MPI_COMM_WORLD,1); abort();
-   }
+   if(RANK==0) publish_checkpoint_output(targets);
    mpiCheck(MPI_Barrier(COMPUTE_COMM),"finalize checkpoint");
    if(checkpoint_timed)
      hit_timing_add(HIT_TIMER_CHECKPOINT_DISK,hit_timing_now()-disk_start,
@@ -574,16 +550,24 @@ timer = MPI_Wtime()-timer;
 	}
 
 	//Write restart state after completed RK3 steps.
-    if (config->checkpoints_every > 0 && counter % config->checkpoints_every == 0) {
+    const bool final_restart=config->checkpoints_write_final &&
+        (counter_in>=config->max_steps || time_elapsed>=config->time);
+    const bool restart_due=final_restart ||
+        (config->checkpoints_every>0 && counter%config->checkpoints_every==0);
+    const bool snapshot_due=config->snapshots_enabled && counter%config->snapshots_every==0;
+    if (restart_due || snapshot_due) {
+        // Capture once for the union of cadences. Only restart_due marks the
+        // final restart as satisfied; a snapshot-only step must not suppress it.
+        const checkpoint_targets targets=checkpoint_output_targets(config,counter,restart_due,snapshot_due);
 	const double checkpoint_timer=hit_timing_active() ? hit_timing_now() : 0.0;
 	if(async_checkpoint_enabled())
 	  async_checkpoint_submit(u.x,u.y,u.z,counter,time_elapsed,
-	                          config->checkpoint_directory,config->checkpoints_reduced);
+	                          targets,config->checkpoints_reduced);
 	else
-	  write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
+	  write_checkpoint(u,counter,time_elapsed,targets,config->checkpoints_reduced);
 	if(hit_timing_active())
 	  hit_timing_add(HIT_TIMER_CHECKPOINT_IO,hit_timing_now()-checkpoint_timer,0);
-        last_checkpoint_step = counter;
+        if(restart_due) last_checkpoint_step = counter;
     }
 
 
@@ -591,12 +575,15 @@ timer = MPI_Wtime()-timer;
 
     if (config->checkpoints_write_final && last_checkpoint_step != counter)
     {
+        // Zero-step invocations can still request a final restart. Nonempty
+        // runs already coalesce their final restart with any snapshot above.
+        const checkpoint_targets targets=checkpoint_output_targets(config,counter,true,false);
         const double checkpoint_timer=hit_timing_active() ? hit_timing_now() : 0.0;
         if(async_checkpoint_enabled())
           async_checkpoint_submit(u.x,u.y,u.z,counter,time_elapsed,
-                                  config->checkpoint_directory,config->checkpoints_reduced);
+                                  targets,config->checkpoints_reduced);
         else
-          write_checkpoint(u,counter,time_elapsed,config->checkpoint_directory,config->checkpoints_reduced);
+          write_checkpoint(u,counter,time_elapsed,targets,config->checkpoints_reduced);
         if(hit_timing_active())
           hit_timing_add(HIT_TIMER_CHECKPOINT_IO,hit_timing_now()-checkpoint_timer,0);
     }

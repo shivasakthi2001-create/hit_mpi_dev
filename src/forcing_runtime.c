@@ -123,6 +123,7 @@ void protect_new_outputs(const case_config_t *config,const char *restart) {
     const char *outputs[]={config->statfile,config->budget_file,config->spectrum_file,
         config->probe_file,config->write_file,config->writeU,config->writeV,config->writeW,
         config->timing_file,config->restart_file,
+        config->checkpoints_overwrite ? config->checkpoint_file : NULL,
           config->correlation_enabled ? config->correlation_file : NULL,
           config->correlation_enabled ? config->directional_spectrum_file : NULL};
     for(const char *path:outputs) {
@@ -137,6 +138,8 @@ void protect_new_outputs(const case_config_t *config,const char *restart) {
         const std::string directory=slash==0 ? "/" : parent.substr(0,slash);
         if(config->checkpoint_directory && canonical_path(config->checkpoint_directory)==directory)
             fail("new experiment requires a checkpoint directory separate from its parent");
+        if(config->snapshots_enabled && canonical_path(config->snapshot_directory)==directory)
+            fail("new experiment requires a snapshot directory separate from its parent");
     }
 }
 // Ordinary numeric settings can share this comparison. uint64 seeds are compared

@@ -44,7 +44,8 @@ void configure_directional_correlation(config_t *config,case_config_t *c,const c
     // Compare all resolved output names BEFORE opening anything. Exclusive file
     // creation is a second guard, including reruns and restart output collisions.
     const char *others[]={c->statfile,c->probe_file,c->spectrum_file,c->budget_file,
-        c->write_file,c->writeU,c->writeV,c->writeW,c->timing_file,c->restart_file};
+        c->write_file,c->writeU,c->writeV,c->writeW,c->timing_file,c->restart_file,
+        c->checkpoints_overwrite ? c->checkpoint_file : NULL};
     if(correlation_path==directional_spectrum_path) correlation_fail("output files must differ");
     for(const char *other:others) if(other &&
         (correlation_path==other || directional_spectrum_path==other))

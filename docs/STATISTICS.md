@@ -629,3 +629,73 @@ all periodic lags, repeated calls and byte-identical input preservation.
 `tests/directional_correlation_reference.py` additionally compares exported
 spectra/correlations with NumPy and (N=32) direct periodic physical products.
 Full validation status and commands are recorded in docs/jannis_implemented.md.
+
+
+## Independent restart and retained field snapshot intervals
+
+`application.checkpoints.every` controls restart checkpoints (completed global
+steps); <=0 disables periodic restarts. `write_final` independently requests a
+final restart, including a zero-step invocation. `overwrite=false` keeps the
+existing numbered checkpoint files. Opt into a rolling restart with:
+
+```text
+checkpoints:
+{
+  reduced = false;
+  every = 1000;
+  write_final = true;
+  overwrite = true;
+  file = "raw/checkpoints/restart.h5";
+  directory = "raw/checkpoints";
+};
+snapshots:
+{
+  enabled = true;
+  every = 5000;
+  directory = "raw/snapshots";
+};
+```
+
+`checkpoints.file` is used only for rolling output. Without an explicit file it
+is `restart.h5` inside `checkpoints.directory`. All paths resolve under
+`application.output.root`; `directory` retains its numbered-checkpoint meaning.
+Snapshots are independently enabled and require a positive interval. They are
+numbered `snapshot.00005000.h5`; no automatic final snapshot is added when its
+interval is not due. Both schedules use absolute completed steps across restarts.
+Old configurations without the new fields keep their previous behavior. The
+historical `snapshots.every/directory/write_final` checkpoint aliases remain
+supported when the snapshots group has no new `enabled` member.
+
+Snapshots use the same full Fourier-field checkpoint format (including restart
+metadata), not physical-space velocities. They inherit `checkpoints.reduced`;
+reduced files have `.reduced.h5` suffixes for numbered output and the existing
+approximate warm-restart semantics. Full output remains exact and the default.
+
+If both schedules are due (including a forced final restart), the solver captures
+and writes one field. After successful HDF5 close, the retained snapshot is a hard
+link to that completed file. Subsequent rolling updates write a fresh exclusive
+`.tmp` file and atomically rename it onto `restart.h5`, leaving old snapshot inodes
+unchanged. An unreferenced old restart inode is released by the filesystem.
+Retained numbered outputs are published exclusively and never replaced. A stale
+`.tmp`, existing snapshot, conflicting diagnostic path, or cross-filesystem
+coincident save is an error; the previous restart remains available if preparation,
+writing or hard-link publication fails. This is atomic visibility after HDF5
+close, not a guarantee against filesystem/power failure without durable storage.
+A failure between the snapshot link and restart rename can leave a valid new
+snapshot alongside the previous restart; the simulation reports the error.
+
+The synchronous, shared-writer and per-GPU parallel-writer paths use the same
+publication helper. The union of due steps performs one D2H capture and one HDF5
+write, no extra FFT or GPU allocation. Publication metadata operations remain
+inside checkpoint disk timing; capture/network/disk timers remain separate and
+overlapped timings must not be added. Filesystem publication/inode tests and the
+N32-then-N512 integration suite are in `tests/checkpoint_publication_test.cpp`
+and `tests/checkpoint_retention_test.py`. Validation evidence/status is recorded
+in `docs/jannis_implemented.md`.
+
+
+The older `application.write` final-field dump remains independent for backward
+compatibility. To avoid a separate final dump when the final checkpoint already
+provides the desired field, set `write.file="-"` and any configured legacy
+`write.U/V/W` names to `"-"`. This does not disable the final restart controlled
+by `checkpoints.write_final`.

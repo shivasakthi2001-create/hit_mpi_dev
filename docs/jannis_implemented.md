@@ -1680,3 +1680,99 @@ Historical record: this section and the following comment-pass record describe t
   timing regions, analytic/reference tests and directly related documentation.
   Run directories, unrelated working files and operational Alvelius extension notes
   are excluded. No push requested. The queued Lichtenberg jobs remain untouched.
+
+
+## Add independent rolling restart and snapshot intervals (2026-11-13; validated on JUPITER)
+
+- Intended commit subject: `Separate rolling restarts from retained snapshots`.
+  User requested implementation and AGENTS.md validation on JUPITER only;
+  no commit/push or change to pending Lichtenberg runs is requested.
+- Added checkpoints.overwrite/file (defaultfalse; numbered behavior preserved),
+  snapshots.enabled/every/directory (defaultoff), independent absolute completed-
+  step schedules. Snapshot format inherits checkpoints.reduced, preserving full
+  exact and reduced approximate checkpoint schemas. Legacy snapshots checkpoint
+  aliases remain supported unless the new enabled key identifies the new group.
+- Shared synchronous/one-writer/four-writer publication: reserve fresh exclusive
+  .tmp, write once, close HDF5, link retained snapshot if coincident, then rename
+  rolling restart or exclusively publish numbered output. Future rolling updates
+  replace the name, never mutate an inode shared with an old snapshot. No extra
+  FFT/GPU buffer or second capture when schedules coincide, including final step.
+  Added output collision checks and changed-experiment rolling/snapshot guards.
+  Failures retain the previous restart before publication; same-filesystem hard
+  links required for coincident saves. Disk timing includes link/rename work.
+- All N32 timing off/on/GPU builds and production-helper filesystem fixture
+  compile on JUPITER (same Release/arch90 GCC13.3/OpenMPI5.0.5/CUDA12.6/HDF51.14.5
+  stack as accepted correlation tests). Job2881249 queued for N32; N512 not yet
+  built/submitted. Numerical correctness remains pending until tests complete.
+- Isolated root /e/scratch/training2659/weckesser1/hit-checkpoint-retention-20261113;
+  local evidence/launchers runs/checkpoint-retention-20261113. Source manifests
+  SHA256 recorded; reference executable from accepted d293766 source snapshot.
+  Four fixed GH200 compute ranks; compare zero/one/four NUMA-bound CPU writers,
+  GPU-direct nonblocking exchange, batch_peers1. Each stage requests15min on one
+  288-core node in booster/training2659 (maximum72 core-hours per stage).
+- Tests planned: N32 first; N512 first50 only after smoke passes; both forcing
+  methods, all timing variants, full/reduced formats, independent/snapshot-only/
+  numbered/default output, periodic/final coincidence capture counts, inode
+  preservation, existing snapshot/stale temporary/configuration failures, exact
+  full restart and unchanged approximate-format restart continuation. Historical
+  run-55580608 comparison remains readonly and separately reports previously
+  accepted JUPITER/V100 rounding differences without loosening tolerances.
+
+- Validation COMPLETED in the required order on JUPITER only. N32 job2881249
+  completed292s/23.36 core-hours; only then build.sh512 and N512 job2881441,
+  completed478s/38.24 core-hours. Both exit0:0; total61.60 core-hours. N32 has32
+  simulation cases plus3 filesystem-helper cases; N512 has30 simulation cases
+  plus the same3 helper cases. Every storage/numerical assertion passed.
+- Validated both forcing methods with writer counts0/1/4; numbered defaults
+  versus unchanged d293766 executable; rolling restarts with independent snapshots;
+  snapshots-only output; numbered-plus-snapshot hard links; final-step coincidence;
+  reduced/full storage; timing off/on/GPU; malformed config and output collision
+  errors; legacy snapshots aliases. Scalar/budget CSVs, final state/forcing metadata,
+  probe datasets and every retained full/reduced checkpoint dataset match exactly.
+  Directional/shell CSVs pass their existing documented tolerances; exact maximum
+  observed errors are retained in runs/checkpoint-retention-20261113/result.json.
+- Capture counts equal the union of due completed steps (including a forced final
+  restart); same-step restart/snapshot files have the same inode, not copied data.
+  Later rolling replacements leave earlier snapshots equal to baseline checkpoints.
+  Fixture verifies no unlinked restart inode is retained by another filename after
+  replacement; unpublished new writes and collision errors preserve the old restart.
+- Full restart continuation is exact versus uninterrupted state, concatenated
+  scalar/budget rows, probe series and tolerance-checked shell/directional outputs.
+  Reduced restart continuation matches the unchanged old reduced-format restart
+  exactly, including state/statistics/probes; this preserves the existing approximate
+  reconstruction and does NOT make reduced restarts exact versus full checkpoints.
+- Historical readonly run-55580608 first50 comparison repeats IDENTICALLY the
+  previously user-accepted JUPITER/V100 setup differences (every maximum-error
+  value checked against the previous correlation production-summary.json).
+  Scalar columns/shells pass1e-12/1e-14; budget derivative/residual2.785327524e-12
+  exceeds the original strict tolerance, as before. Current-versus-unchanged native
+  JUPITER output is exact. No tolerance/reference normalization and no new historical
+  discrepancy. User explicitly chose JUPITER validation and previously accepted
+  these exact unchanged platform differences; storage checks pass under that
+  acceptance. This record does not relabel the historical result as byte-exact.
+- Commands: ssh jupiter 'cd /e/scratch/training2659/weckesser1/hit-checkpoint-retention-20261113;
+  bash build.sh 32'; sbatch job.sh smoke;
+  after smoke-passed.txt: bash build.sh 512; sbatch job.sh production.
+  Job script records modules/hardware/CPU placement and source hashes, then runs
+  tests/checkpoint_retention_test.py with --n 32 and then --n 512,
+  --exe/--off-exe/--gpu-exe/--baseline-exe/--publication-exe, --template,
+  --rank-launch, --output, and N512 --ground-template/--ground-truth.
+  Executed full commands are retained in job.sh and all per-case run.conf files.
+- CPU/GPU/compiler/build layout is recorded above and in the manifest/compile logs:
+  four GH200s, four compute ranks, zero/one/four paired Grace CPU writers, Release,
+  NSS32 then512, RES2, arch90, all three timing variants, statistics testsON,
+  NVTXoff; Stages2025 GCC13.3/OpenMPI5.0.5/CUDA12.6/HDF51.14.5/CMake3.30.3.
+- Short N512 matched default controls (warmup0,50steps,one writer,every5) show
+  old/new RK44.0941/43.7303ms ND (max rank1),44.4009/44.3195ms Alvelius (rank1/2).
+  Alvelius rolling+snapshots,4 writers:44.5279ms/step (rank1), capture2.40657ms
+  (rank1), network25.1370ms (rank2), disk90.2159ms (rank1). Timing-on/off/GPU
+  launch-to-exit12.0111/12.0501/12.1105s: -0.32% on/off and +0.50% GPU/off,
+  within short-run launch/I/O noise. These include cold-step effects (warmup0
+  needed to count every capture); they are not a sustained-performance claim.
+  Overlapping regions must not be added. Rank maxima/responsible ranks are in CSVs.
+- Evidence downloaded in runs/checkpoint-retention-20261113: all source/build
+  manifests, compile logs, configs, helper/solver logs, scalar/spectral/correlation
+  and timing CSVs, accounting and summaries. Full test HDF5 fields/checkpoints remain
+  on isolated JUPITER scratch. Earlier unrelated documentation/user files preserved.
+- Following the user's explicit instruction, commit and push this single storage
+  behavior with these tests/docs before submitting the separate production run.

@@ -39,6 +39,7 @@ set(HIT_CPU_SOURCES
     src/runtime_parameters.c
     src/forcing_runtime.c
     src/async_checkpoint.c
+    src/checkpoint_output.c
     src/calcT.c
     src/check.c
     src/F.c
@@ -236,4 +237,15 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_link_libraries(directional_correlation_test PRIVATE
         MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
     set_target_properties(directional_correlation_test PROPERTIES LINKER_LANGUAGE CXX)
+endif()
+
+# Exercise the production hard-link/atomic-publication path without GPU work.
+if(HIT_BUILD_STATISTICS_TESTS)
+    add_executable(checkpoint_publication_test tests/checkpoint_publication_test.cpp
+        src/checkpoint_output.c src/output_paths.c)
+    target_include_directories(checkpoint_publication_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
+    target_compile_definitions(checkpoint_publication_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_link_libraries(checkpoint_publication_test PRIVATE
+        MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
 endif()

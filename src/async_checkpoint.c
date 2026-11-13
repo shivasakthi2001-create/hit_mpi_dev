@@ -34,7 +34,7 @@ struct checkpoint_command {
   // Match metadata to the captured step, rather than querying live controller
   // state later on a dedicated writer rank. No device pointers travel here.
   forcing_record forcing;
-  char filename[512];
+  checkpoint_targets targets;
 };
 
 struct checkpoint_ack {
@@ -180,7 +180,7 @@ checkpoint_metrics write_checkpoint_serial(const checkpoint_command &command) {
   const size_t component_bytes =
       (size_t)command.local_nx * command.ny * command.nz_complex * sizeof(float2);
   std::vector<char> buffer(component_bytes);
-  const std::string temporary = std::string(command.filename) + ".tmp";
+  const std::string temporary = std::string(command.targets.filename) + ".tmp";
   hid_t file = H5Fcreate(temporary.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT,
                          H5P_DEFAULT);
   if (file < 0) fail("create asynchronous checkpoint file");
@@ -233,8 +233,7 @@ checkpoint_metrics write_checkpoint_serial(const checkpoint_command &command) {
   // Persist forcing seed/settings and sampled histories from this command.
   forcing_write_metadata(file,command.forcing);
   check_hdf5(H5Fclose(file), "close asynchronous checkpoint file");
-  if (rename(temporary.c_str(), command.filename) != 0)
-    fail("publish asynchronous checkpoint file");
+  publish_checkpoint_output(command.targets);
   checkpoint_metrics result = {};
   result.write_seconds = MPI_Wtime() - start;
   result.network_seconds = network_seconds;
@@ -339,7 +338,7 @@ checkpoint_metrics write_checkpoint_parallel(const checkpoint_command &command) 
   const size_t component_bytes =
       (size_t)partition.count * command.ny * command.nz_complex * sizeof(float2);
   std::vector<char> buffer(component_bytes);
-  const std::string temporary = std::string(command.filename) + ".tmp";
+  const std::string temporary = std::string(command.targets.filename) + ".tmp";
   hid_t access = H5Pcreate(H5P_FILE_ACCESS);
   if (access < 0) fail("create parallel checkpoint file access");
   check_hdf5(H5Pset_fapl_mpio(access, IO_COMM, MPI_INFO_NULL),
@@ -399,8 +398,7 @@ checkpoint_metrics write_checkpoint_parallel(const checkpoint_command &command) 
   check_hdf5(H5Fclose(file), "close parallel asynchronous checkpoint file");
   if (MPI_Barrier(IO_COMM) != MPI_SUCCESS)
     fail("coordinate parallel checkpoint close");
-  if (io_rank == 0 && rename(temporary.c_str(), command.filename) != 0)
-    fail("publish parallel asynchronous checkpoint file");
+  if (io_rank == 0) publish_checkpoint_output(command.targets);
   if (MPI_Barrier(IO_COMM) != MPI_SUCCESS)
     fail("coordinate parallel checkpoint publish");
   checkpoint_metrics result = {};
@@ -473,7 +471,7 @@ void wait_for_checkpoint(void) {
 int async_checkpoint_enabled(void) { return HIT_IO_RANKS > 0; }
 
 void async_checkpoint_submit(float2 *u, float2 *v, float2 *w, int step,
-                             double time, const char *directory, int reduced) {
+                             double time, const checkpoint_targets &targets, int reduced) {
   if (!async_checkpoint_enabled() || !is_compute_rank())
     fail("submit called without a dedicated I/O rank");
   wait_for_checkpoint();
@@ -514,27 +512,15 @@ void async_checkpoint_submit(float2 *u, float2 *v, float2 *w, int step,
   command.viscosity = 1.0 / REYNOLDS;
   // Capture metadata with the velocity buffer before compute can advance.
   command.forcing = forcing_snapshot();
-  const size_t directory_length = strlen(directory);
-  const char *separator = directory_length && directory[directory_length - 1] != '/' &&
-                                  directory[directory_length - 1] != '\\' ? "/" : "";
-  char suffix[96];
-  snprintf(suffix, sizeof(suffix), reduced ? "checkpoint.%08d.reduced.h5" :
-                                            "checkpoint.%08d.h5", step);
-  if (snprintf(command.filename, sizeof(command.filename), "%s%s%s", directory,
-               separator, suffix) >= (int)sizeof(command.filename))
-    fail("checkpoint path is too long");
-
+  command.targets=targets;
   if (RANK == 0) {
-    ensure_output_parent(command.filename);
-    struct stat existing;
-    if (stat(command.filename, &existing) == 0)
-      fail("checkpoint already exists");
+    prepare_checkpoint_output(command.targets);
     for (int writer = 0; writer < HIT_IO_RANKS; ++writer)
       if (MPI_Send(&command, sizeof(command), MPI_BYTE,
                    compute_world_size() + writer, TAG_COMMAND,
                    MPI_COMM_WORLD) != MPI_SUCCESS)
         fail("send checkpoint command");
-    printf("\nQueued asynchronous checkpoint: %s", command.filename);
+    printf("\nQueued asynchronous checkpoint: %s", command.targets.filename);
   }
   if (MPI_Barrier(COMPUTE_COMM) != MPI_SUCCESS)
     fail("coordinate checkpoint submission");

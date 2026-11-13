@@ -2,6 +2,7 @@
 #include "directionalCorrelation.h"
 #include "symmetry.h"
 #include "async_checkpoint.h"
+#include "checkpoint_output.h"
 // Configure forcing/viscosity before device setup, then initialize selected
 // resources only after loading and validating the starting Fourier field.
 #include "forcing_runtime.h"
@@ -350,22 +351,6 @@ void starSimulation(void){
     const std::string budget_file_path = resolve_output_path(output_root_value, budget_file_value);
     case_config.budget_file = budget_file_path.c_str();
 
-    // The checkpoint group supersedes the old snapshots name. Keep the old
-    // settings as fallbacks so existing run files remain usable.
-    case_config.checkpoints_every = 30;
-    case_config.checkpoints_write_final = 1;
-    case_config.checkpoints_reduced = 0;
-    if(!config_lookup_int(&config, "application.checkpoints.every", &case_config.checkpoints_every))
-      config_lookup_int(&config, "application.snapshots.every", &case_config.checkpoints_every);
-    if(!config_lookup_bool(&config, "application.checkpoints.write_final", &case_config.checkpoints_write_final))
-      config_lookup_bool(&config, "application.snapshots.write_final", &case_config.checkpoints_write_final);
-    config_lookup_bool(&config, "application.checkpoints.reduced", &case_config.checkpoints_reduced);
-    const char *checkpoint_directory_value = ".";
-    if(!config_lookup_string(&config, "application.checkpoints.directory", &checkpoint_directory_value))
-      config_lookup_string(&config, "application.snapshots.directory", &checkpoint_directory_value);
-    const std::string checkpoint_directory_path = resolve_output_path(output_root_value, checkpoint_directory_value);
-    case_config.checkpoint_directory = checkpoint_directory_path.c_str();
-
     const char *restart_file_value = "timeCounter.out";
     config_lookup_string(&config, "application.restart.counter_file", &restart_file_value);
     const std::string restart_file_path = resolve_output_path(output_root_value, restart_file_value);
@@ -382,6 +367,7 @@ void starSimulation(void){
     const std::string probe_file_path = resolve_output_path(output_root_value, probe_file_value);
     case_config.probe_file = probe_file_path.c_str();
 
+    configure_checkpoint_output(&config,&case_config,output_root_value);
     configure_directional_correlation(&config,&case_config,output_root_value);
 
 	// Initialize CUDA/FFT resources after validating the configuration.
