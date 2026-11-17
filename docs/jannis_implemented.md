@@ -1,140 +1,13 @@
 # Jannis implementation and validation record
 
-## Establish the current dev timing baseline (2026-11-02)
-
-### Scope and source
-
-- Request: test the code as it is, in AGENTS.md order, and retain a timing
-  baseline for future performance work. No solver source was changed.
-- Source: `dev`, commit `cc95995149a79ab39c85e0f278c31b0969149460`.
-- Jannis's records belong in this file. AGENTS.md now explicitly directs
-  Jannis's work here and leaves `docs/paul_implemented.md` for Paul's work.
-- Stored ground truth was read only; Git LFS assets were hydrated from their
-  existing objects. No ground-truth values were regenerated or overwritten.
-
-### Reproducible setup
-
-- Evidence directory: `runs/dev-timing-baseline-20261102/` (ignored by Git).
-- Cluster directory: `/work/scratch/jw75jula/hit-dev-baseline-20261102`.
-- One node `gvqc0003`, two Tesla V100 GPUs, one compute rank per GPU, six
-  CPUs/rank, 3800 MiB/CPU, `HIT_IO_RANKS=0`, `OMP_NUM_THREADS=1`.
-- Modules: `gcc/11.5.0-z7mc`, `cuda/12.9.1-rccb`, `openmpi/4.1.8-6xzv`,
-  `openmpi/4.1.8-6xzvfyp/hdf5/1.14.6-kega`.
-- CMake Release, CUDA architecture 70. Timing/NVTX definitions are derived from
-  each saved run.conf. Full caches, flags, hardware/driver/MPI details,
-  allocation, source archive, input/executable hashes and configs are retained
-  in the evidence directory and its artifacts archive.
-- All variants use host-staged collective FFT exchange, forcing enabled,
-  RES=2, CFL=0.5, probes/order 8, scalar/spectrum/budget collection enabled.
-- N=512 production settings are preserved except max_steps=50 (the required
-  regression interval) and isolated absolute input/output paths. Production
-  scalar/spectrum/budget cadence is 5; probes sample every step. The existing
-  final full checkpoint and final full field output remain enabled.
-- Production uses the configured projected-reduced ISO512 input. A separate
-  numerical reference case uses the original U/V/W input and stats_every=1,
-  matching the stored ground truth.
-
-### Commands and validation sequence
-
-The retained scripts contain the exact commands and generated configurations:
-
-1. `python3 prepare.py` creates isolated cases from the production run.conf.
-2. `bash build.sh` builds N=32 timing-on/off/GPU-event variants using
-   `cmake -S . -B build32-MODE -DHIT_CONFIG_FILE=... -DCMAKE_CUDA_ARCHITECTURES=70
-   -DHIT_BUILD_STATISTICS_TESTS=ON`, followed by `cmake --build ... -j2 --target hitMPI`.
-3. `sbatch smoke.sh`: Slurm job **55853691**, completed successfully in 15 s.
-   Each variant ran 20 steps with two GPUs/ranks. Scalar CSVs were byte-identical;
-   h5diff passed for probes, full final fields and step-20 checkpoints. Timing
-   CSVs existed only in enabled builds. No CUDA/MPI/HDF5/configuration errors.
-4. Only after smoke passed, `bash build512.sh` built the three N=512 variants.
-5. `sbatch production.sh`: Slurm job **55853723**, seven successful 50-step
-   solver invocations on the same allocation: on/off/on/off/on/GPU-events,
-   then the original-input ground-truth case. The batch subsequently exited 1
-   because its initial postcheck required byte-identical spectrum CSVs.
-6. Spectrum differences were quantified rather than hidden: their existing
-   atomic floating-point sums are not bitwise deterministic. `sbatch postcheck.sh`
-   (job **55853996**, completed successfully in 25 s) required exact scalar/budget
-   CSVs and exact probe, full checkpoint and full final-field datasets across
-   all production timing variants. Those checks passed.
-7. `python runs/dev-timing-baseline-20261102/analyze.py` compares the first 50
-   steps against ground truth and creates the retained timing/validation JSON
-   and convenient median-repeat timings.csv. Spectrum comparisons use
-   rtol=1e-12 and atol=1e-14; other exact-input quantities require exact equality.
-
-### Numerical results
-
-- Original-input reference versus `gound_truth/run-55580608`: all 50 scalar
-  rows across 26 columns, all budget samples in the window, and all 50 probe
-  samples/coordinates/times/steps/shifts match exactly. The maximum spectrum
-  energy discrepancy is **8.673617379884035e-19**, within the stated tolerance.
-- All production timing variants give identical scalar/budget CSVs and exact
-  probe/checkpoint/final-field datasets. Their spectrum differences are within
-  the same strict tolerance. Instrumentation did not change the tested state.
-- Production's projected-reduced input is intentionally approximate relative to
-  the original input. Representative maximum differences: TKE 1.615e-8,
-  dissipation 2.715e-8, probe velocity 1.431e-6, and time 2.038e-10.
-- Production accumulated turnovers differ by 3.436e-6 from the every-step
-  ground truth because the trapezoid uses a five-step sampling interval. An
-  explicitly cadence-matched reference computed in memory reduces that
-  discrepancy to 1.822e-10. Stored reference files are unchanged.
-- A uniform rtol=atol=1e-6 check does NOT pass every approximate-input output:
-  budget dk_dt and residual differences reach 4.765e-6 and 4.788e-6. Finite
-  differencing amplifies small input/energy differences. This limitation is
-  recorded; no relaxed blanket tolerance or bitwise-equivalence claim is made.
-- Ground-truth final fields are from step 5000, so they were not compared to
-  step-50 fields. The new step-50 full fields/checkpoints are retained remotely
-  and were compared exactly between benchmark variants.
-
-### Performance baseline
-
-The first 10 steps are warm-up. Each primary timing CSV covers **40 RK steps**.
-The metric is `rk_step.rank_max_s / calls`: maximum accumulated time across
-compute ranks, not rank-zero-local time. Rank 1 is responsible in all repeats.
-
-| Case | RK seconds/step, maximum rank | Whole-process seconds |
-|---|---:|---:|
-| Timing on, repeat 1 | 1.9009976800 | 104.45 |
-| Timing on, repeat 2 | 1.9006310025 | 104.34 |
-| Timing on, repeat 3 | 1.9029329425 | 104.62 |
-| Timing off, repeat 1 | Not instrumented | 104.51 |
-| Timing off, repeat 2 | Not instrumented | 104.38 |
-| GPU-event timing | 1.9008371500 | 104.32 |
-
-- Primary median: **1.90099768 s/step**; repeat range **1.90063100ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ1.90293294**
-  (about 0.12% spread). `timings.csv` is the unchanged full region report from
-  median repeat 1; all other original CSVs are retained too.
-- Median whole-process timing-on versus off difference is **+0.0048%**. This
-  includes startup and checkpoint/final I/O variation and is below observed
-  run variation: no measurable instrumentation overhead is resolved here.
-- GPU-event RK timing differs by **-0.0084%** from the primary median, also
-  within run variation; this is not evidence of a speedup from instrumentation.
-- Median primary rk_step total is 76.0399072 s for 40 steps. Inclusive fft_total
-  is 72.6774253 s; fft_mpi is 61.1615382 s. These regions overlap and must not
-  be summed. Kernel/local FFT/copy regions that are zero with GPU timing off
-  are unmeasured, not free; consult gpu-timings.csv for GPU-event measurements.
-- The reference is a short, synchronous-checkpoint, two-V100 baseline. It does
-  not characterize a 500-step run with periodic checkpoints, scaling, other GPU
-  models, or asynchronous writer-rank performance.
-
-### Retained artifacts and future use
-
-- `runs/dev-timing-baseline-20261102/timings.csv`: primary median baseline.
-- `gpu-timings.csv`: detailed asynchronous CUDA-event report.
-- `timing-repeats.csv`: repeat/overhead measurements.
-- `validation-and-timing-summary.json`: all pointwise error metrics and timings.
-- `manifest.json`, `artifacts/`, `baseline-artifacts.tar.gz`: source/input hashes,
-  hardware, configs, compile flags, process timings, logs and small diagnostics.
-- `source.tar.gz`, `prepare.py`, build/job/collection scripts and `analyze.py`:
-  exact source and reproducible procedure. Large final fields/checkpoints remain
-  on the cluster, outside the small local artifact archive.
-
-For a future change, repeat the N=32 then first-50-step N=512 validation, use
-identical hardware placement, compiler flags, input, diagnostics/output cadence,
-50-step window and 10-step warm-up. Compare the median maximum-rank RK time
-from several repeats; inspect final/checkpoint I/O separately and preserve
-correctness comparisons. Small changes comparable to the 0.12% repeat spread
-need more measurements. Do not compare this primary CSV to a timing-disabled
-or different-cadence/GPU run as if it were the same performance experiment.
+Implementation changes and their directly related validation are recorded here.
+Standalone test campaigns, benchmarks, production operations and post-processing
+are preserved in [Jannis's test and run record](jannis_test_runs.md).
+Some entries retain their original development chronology; later follow-up notes
+record subsequent validation and acceptance without changing earlier evidence.
+General timing references: [initial baseline](jannis_test_runs.md#dev-timing-baseline-20261102),
+[GPU-timing revalidation](jannis_test_runs.md#gpu-timing-validation-20261116), and
+[Nsight profiling](jannis_test_runs.md#nsight-profiling-20261116).
 
 ## Combine CFL and statistics MPI maxima (2026-11-02)
 
@@ -247,6 +120,10 @@ All pairs use the same allocation, GPU placement, configuration and outputs.
   No solver changes beyond this collective combination were included.
 
 Ground-truth spectrum maximum absolute error for this change: `8.6736173798840355e-19`.
+
+- Standalone timing reference: the unchanged-dev baseline and its repeated
+  N32/N512 tests are retained in the
+  [timing baseline record](jannis_test_runs.md#dev-timing-baseline-20261102).
 
 ## Reuse statistics GPU workspace (2026-11-02)
 
@@ -546,111 +423,10 @@ allocation traces and `artifacts.tar.gz` in the evidence directory above.
 - Validation is complete. The current production integrator is RK3; RK2 reads
   the same setting and is compiled, but no RK2 runtime selector was introduced.
 
-## Repeat the default-cutoff timing comparison (2026-11-03)
-
-### Scope and controlled setup
-
-- Request: determine whether the configurable-cutoff implementation is slower
-  than the preceding code, following the inconclusive single-pair +3.17% result.
-- No solver changes or rebuilds. Reuse unchanged dev commit `6b64846` and the
-  configurable-cutoff binaries validated on 2026-11-02. Current solver/test files
-  match the tested source archive byte-for-byte. The existing successful N=32
-  smoke (55862594) and N=512 numerical regression (55862642) remain applicable.
-- Job 55881374, local evidence `runs/forcing-cutoff-timing-20261103/`, remote
-  `/work/scratch/jw75jula/hit-forcing-cutoff-timing-20261103`.
-- One exclusively reserved node gvqc0003; two V100 GPUs used by two compute
-  ranks. Same Release flags, architecture 70, MPI/modules and `--bind-to none`.
-  CUDA/C++ flags and definitions match old/new for each timing variant.
-- N=512, RES=2, CFL=0.5, default k_f=2, projected-reduced input, 50 steps/run,
-  ten warm-up steps, all original diagnostics/output cadence and full final
-  fields/checkpoints retained. Only output roots differ between repeats.
-- Four timing-on pairs, with ordering old/new, new/old, old/new, new/old to
-  balance ordering and drift. Then one timing-disabled control per version.
-- Primary metric: maximum accumulated RK-region seconds across compute ranks
-  divided by 40 measured steps. All four pairs will be retained; report paired
-  ratios, spread and an approximate Student-t interval on log ratios (df=3).
-- GPU clock/utilization/temperature/power telemetry at five-second cadence;
-  input/executable hashes before/after, rank/GPU placement, complete build flags,
-  scheduler allocation, exact submitted script and per-case configs/logs saved.
-  Full state comparisons occur after all timed runs to avoid concurrent I/O.
-- Submitted with `python3 prepare.py; sbatch benchmark.sh`. Initially queued
-  because the only usable V100 node was fully allocated. Hardware was not
-  substituted to shorten the wait.
-
-### Results
-
-- Job 55881374: COMPLETED, exit 0, 18 min 9 s, start 10:08:17 CET.
-  Queue time was about 12 min 15 s; the node became available before Slurm's
-  initial estimate. Ten solver invocations completed in one exclusive allocation.
-- Slurm reserved the whole node (96 CPUs, 364800 MiB and four V100 GPUs);
-  only two GPUs were used by the solver. The same rank/GPU placement was verified
-  in every case: rank 0 on bus 0000:99:00.0, rank 1 on 0000:ad:00.0. Absolute
-  timings should not be compared across allocations/physical GPU pairs as if
-  only the executable had changed.
-
-| Pair | Run order | Before s/step | After s/step | After minus before |
-|---|---|---:|---:|---:|
-| 1 | old, new | 1.823146532 | 1.844432112 | +1.167519% |
-| 2 | new, old | 1.893943873 | 1.822543843 | -3.769913% |
-| 3 | old, new | 1.951627608 | 1.845345833 | -5.445802% |
-| 4 | new, old | 1.854028758 | 1.850176425 | -0.207782% |
-
-- Median timestep before: 1.873986315 s; after: 1.844888973 s. Median paired
-  percentage change is -1.988847%; geometric-mean paired change -2.100073%.
-  The new code is faster in three pairs and slower in one. All four pairs are
-  included; none were removed as outliers.
-- Approximate 95% interval on the geometric-mean change: [-6.864835%, +2.908453%].
-  This uses Student-t on four paired log ratios, df=3, and assumes approximately
-  normal independent pair differences. Four pairs provide limited precision;
-  this is not an equivalence test and does not prove unchanged performance.
-- Conclusion: yesterday's single-pair +3.17% slowdown did not reproduce
-  consistently. These measurements do not establish a systematic slowdown or
-  speedup. The observed spread is larger than a small version effect; do not
-  advertise the negative point estimate as a verified optimization.
-- Timing-on whole-process medians: old 104.18 s, new 103.055 s. Single off
-  controls: old 103.52 s, new 102.22 s, giving rough on/off differences +0.638%
-  and +0.817%. These include startup/final I/O and use only one off control per
-  version; they are not corrections applied to the primary RK-region results.
-- Median forcing/dealias region: old 32.408585 ms/step, new 31.722253 ms/step.
-  Diagnostics: old 1.922681 ms/step, new 1.901092 ms/step. Complete region details
-  and responsible ranks are retained. Overlapping region times are not additive;
-  GPU-event-only regions remain zero in these GPU-timing-disabled builds and
-  must not be interpreted as zero operation cost.
-- Assigned-GPU active samples (utilization >=50%, five-second cadence) have
-  median SM clock 1380 MHz in every run. Most samples are exactly 1380 MHz;
-  one new-1 sample is 1357 MHz. Active sampled temperatures range 42..54 C.
-  No sustained clock reduction is apparent at this sampling resolution. This
-  does not identify the source of timing variation; CPU placement/NUMA, MPI and
-  other runtime variation were not separately isolated.
-- cuobjdump resource usage was collected on the login node, outside the GPU
-  timing workload. All 46 common functions have identical reported register,
-  stack, shared and local memory usage. New general-cutoff kernels/helpers are
-  present in the new executable but are not used by the k_f=2 fast path. These
-  static resource measurements are not a performance-causality test.
-- Configurations match after normalizing output root and the intentional on/off
-  timing switch. Compiler flags/definitions match old/new for each variant.
-  Input and executable hashes are unchanged before/after. Successful solver
-  logs have no unexpected CUDA, MPI, HDF5 or configuration errors.
-- Scalar statistics and budget files are byte-identical across all ten cases.
-  Probes, full final fields and step-50 checkpoints pass exact h5diff comparisons.
-  Spectra pass rtol=1e-12, atol=1e-14; maximum absolute difference is
-  8.673617379884035e-19. The prior first-50-step ground-truth regression remains
-  valid for these same executables; no ground-truth file was altered.
-- Collection/analysis commands after completion: `python3 collect.py` on the
-  cluster; download `paired-results.tar.gz`; locally run `analyze.py`,
-  `telemetry.py`, and `plot.py` in the evidence directory. The analysis-only
-  configuration normalizer was corrected to stay inside the timing group;
-  no run.conf or solver output was changed to resolve that analysis mismatch.
-- Saved locally: `paired-timings.csv`, `region-timings.csv`, `timing-analysis.json`,
-  representative `timings.csv`, `timing-comparison.png`, GPU/kernel-resource
-  reports, `manifest.json`, scripts and the small `paired-results.tar.gz` archive.
-  The representative breakdown is from the new run closest to the new median.
-  Per-case full timing CSVs retain all repeats and responsible ranks.
-- Full fields/checkpoints remain in the remote cases; the local archive omits
-  them. Only the relevant GPU/rank/thread environment fields are retained in
-  provenance. All run artifacts remain ignored by Git. No solver change,
-  commit or push was performed for this benchmark.
-
+- Longer timing follow-up: a four-pair, alternating-order default-cutoff
+  comparison was also completed; its full setup, numerical preservation checks
+  and timing spread are in the
+  [extended cutoff benchmark](jannis_test_runs.md#forcing-cutoff-timing-20261103).
 
 ## Add a standalone Alvelius spectral-force generator (2026-11-03, side conversation)
 
@@ -1464,6 +1240,13 @@ Historical record: this section and the following comment-pass record describe t
   All smoke/production assertions passed. No run directories or ground truth
   belong to this commit; Jannis's work is recorded here, not in Paul's file.
 
+- Longer-run follow-up: the
+  [Alvelius production run](jannis_test_runs.md#alvelius-production-20261113),
+  [continuation](jannis_test_runs.md#alvelius-continuation-20261113) and
+  [180k stationarity/spectral assessment](jannis_test_runs.md#alvelius-stationarity-analysis-20261116)
+  are recorded separately. These are production/statistical studies, not
+  substitutes for the directly related solver regressions above.
+
 ## Add directional spatial velocity correlations (2026-11-11; accepted 2026-11-13)
 
 - Intended commit subject: `Add optional directional spatial velocity correlations`.
@@ -1540,147 +1323,31 @@ Historical record: this section and the following comment-pass record describe t
   passed. Required full validation remains incomplete. Evidence downloaded to
   runs/directional-correlation-20261111/smoke-summary.json and validation log.
 
-## Directional correlation validation follow-up (2026-11-13)
-
-- Production update (2026-11-13): job56242056 ran on gvqc0002 for5:55
-  and failed in the independent reference reader after the negative-damping
-  enabled/disabled scalar/budget/state/metadata/probe preservation checks passed.
-  h5dump temporary export supplied only512MiB rather than the dataset's514MiB,
-  so NumPy could not reshape it. Actual HDF5 datasets have correct shape
-  (512,512,514), verified read-only. No covariance tolerance was changed.
-  Reference reader now validates shape/type and reads complete float32 arrays
-  directly through HDF5, avoiding temporary binary exports. Both existing
-  N32 reference cases rechecked with unchanged errors; the new N512 reader
-  matches a complete scratch h5dump export exactly. Solver sources/binaries
-  are unchanged. Production resume job56276764 reuses completed cases only after
-  exact config/exit-state checks and repeats comparisons, then runs all remaining
-  cases. Full N512/ground-truth validation remains pending. Evidence:
-  runs/directional-correlation-20261111/reader-recheck-20261113.json and original
-  validation-56242056.log. Long Alvelius job56118625 remains unchanged/pending.
-- At the user's request, queued a fresh complete N512 redo on2026-11-13:
-  job56278053 replaces pending resume job56276764 (cancelled after successful
-  submission). HIT_VALIDATION_RESUME is explicitly empty; solver trajectories
-  and all output comparisons rerun from scratch, with the corrected direct-HDF5
-  reference reader. The N32 smoke pass remains valid; no solver source changed.
-  This job is queued, not numerically validated. The Alvelius long job56118625
-  remains untouched. A test-only Slurm estimate for a new29min two-V100 job
-  returned2026-11-19 09:42:13 CET; it did not submit an Alvelius segment chain.
-
-## Validate directional correlations on JUPITER (2026-11-13; accepted)
-
-- User approved up to216 core-hours before access/submission: one288-core
-  GH200 node for up to15min N32 plus30min N512. Training account training2659,
-  user weckesser1. Quota read-only check showed141737.84 core-hours available.
-- Isolated scratch root /e/scratch/training2659/weckesser1/hit-correlation-20261113;
-  sources/baseline/inputs and readonly run-55580608 output copies SHA256 recorded.
-  /e/scratch is compute-accessible; the login-only /p/scratch path is not used.
-  Current modified source plus parent409838a baseline built natively on ARM
-  with CUDA arch90, Release, GCC13.3.0, OpenMPI5.0.5, CUDA12.6, HDF5 1.14.5,
-  CMake3.30.3, Stages/2025 (the existing JUPITER launcher software stack).
-  All N32 timing off/on/GPU variants and analytic fixture compile successfully.
-- Queued smoke2879373 (15min); N512 has NOT been submitted or built yet.
-  Tests use four compute ranks, analytic partitions1/2/4, and one writer in
-  the IO fixture. Production will use four compute ranks plus one host writer,
-  with fixed NUMA-local CPU affinity and GPU-direct nonblocking communication.
-- Independent reference uses the module-provided h5py/HDF5 reader, validates
-  float32 dataset shape, and retains the same NumPy/direct-product tolerances.
-  Same-platform old/new preservation is checked exactly where existing tests
-  require it. Historical V100 comparisons are separately reported with exactness
-  and original1e-12/1e-14 tolerance errors; cross-platform differences will NOT
-  be labeled a passed strict historical regression or normalized away.
-- Evidence and launchers: runs/jupiter-correlation-20261113. No completed GPU
-  numerical validation or measured performance claim at this point. No source
-  commit/push or change to the Lichtenberg jobs.
-
-- N32 completed: JUPITER job2879373, node jpbo-011-18, 172s allocation,
-  288 billed cores =13.76 core-hours. Full smoke suite PASSED: analytic GPU
-  fixture on1/2/4 MPI ranks; both forcing methods; enabled/disabled/missing
-  group; independent cadence; timing off/on/GPU; asynchronous writer; continuous
-  versus resumed state/output; invalid type/cadence/path rejection.
-  Scalar/budget/final state/metadata/probes match the native parent exactly;
-  shell-spectrum maximum error1.39e-17 within existing1e-12/1e-14 tolerance.
-  Direct physical-product covariance errors <=5.61e-16; NumPy iFFT covariance
-  errors <=2.23e-16, normalized correlation <=9.44e-16. Tiny evolved-field
-  imaginary residual is reported separately (<=8.98e-9), not hidden in tolerance.
-- Commands: ssh jupiter 'cd /e/scratch/training2659/weckesser1/hit-correlation-20261113;
-  bash build.sh 32'; sbatch --parsable --time=00:15:00 job.sh smoke.
-  Only after smoke-passed.txt=PASSED: bash build.sh 512;
-  sbatch --parsable --time=00:30:00 job.sh production (job2879457).
-- First N512 allocation2879457 ended after205s (16.40 core-hours) in the
-  historical-comparison harness: it incorrectly expected50 energy-budget rows,
-  although budget.every=5 produces10 rows. All analytic, independent correlation,
-  same-platform preservation and timing-variant cases had completed successfully
-  before that assertion. Corrected only the harness expectation (flow50,budget10).
-  Resume job2879599 rechecks source hashes, cached config/exit/outputs, analytic
-  tests and numerical comparisons before running the remaining native baseline
-  control. No solver change or tolerance relaxation. Full result remains pending.
-
-- JUPITER validation finished: resume2879599 COMPLETED,160s/12.80 core-hours,
-  node jpbo-012-48. Total including the failed harness attempt:537 allocated
-  seconds *288 cores /3600 =42.96 core-hours (approved limit216). No further
-  jobs submitted. Evidence downloaded to runs/jupiter-correlation-20261113:
-  smoke-summary.json, production-summary.json, result.json, accounting.txt,
-  configs, compile logs, analytic/solver logs, statistics, timing CSVs and job
-  provenance. Full velocity/checkpoint files remain in the isolated scratch root.
-- N512 directional correlation checks PASSED for both forcing methods at
-  steps0,5,...45; analytic CUDA fixtures on2/4 MPI ranks passed every signed bin
-  and lag. Independent NumPy spectral projection plus1D iFFT maximum errors:
-  power2.765e-14, covariance6.218e-14, normalized correlation1.201e-14.
-  Tolerances remain power rtol2e-12/atol2e-13; covariance/rho
-  rtol2e-11/atol2e-12. Direct physical products are checked atN32, notN512;
-  the latter reference uses saved full checkpoint Fourier fields. Imaginary
-  residual <=3.33e-10 is separately reported. Layout: four GH200 compute GPUs
-  on one node, four compute ranks plus one CPU writer, GPU-direct nonblocking
-  pipeline, batch_peers1. Fixed NUMA-local CPU binding; original production
-  N512/RES2/CFL0.5, diagnostics every5, probes every1, first50steps.
-- Same-platform native parent409838a versus modified solver: scalar CSV,
-  budget CSV, final velocity/state/metadata and probe datasets EXACT with
-  correlation enabled or disabled, both forcings and all three timing builds.
-  Shell spectra within existing1e-12/1e-14 tolerance. Original full-field input
-  control also matches native old executable exactly for those exact outputs.
-- Historical ground-truth source remains readonly gound_truth/run-55580608.
-  Strict historical V100 regression DID NOT PASS on JUPITER: scalar values
-  differ only by rounding (TKE <=2.23e-15; all scalar columns pass existing
-  tolerance), shell energy <=8.68e-19, probe velocity/time/dt/step/phase exact,
-  positions differ <=1.12e-16. Differenced budget dk_dt/residual amplify the
-  roundoff to2.786e-12, exceeding the existing1e-12/1e-14 comparison for some
-  entries. No tolerance relaxed or reference normalized. Native old/new exact
-  agreement demonstrates no diagnostic-induced solver change on JUPITER, but
-  cannot replace the required strict V100 regression. Overall status explicitly
-  CORRELATION_PASSED_HISTORICAL_DIFF; Lichtenberg N512 job56278053 remains the
-  pending historical-platform check. Feature is not declared ready to commit.
-- Measured short-run timings (max over compute ranks; warmup10): correlation
-  disabled RK33.7597ms/step (rank1), enabled38.0309ms/step (rank2), correlation
-  total21.6094ms/sample (rank0, eight measured samples), MPI11.1834ms/sample
-  (rank2), output2.55391ms/sample (rank0). GPU-timed local iFFT0.005684ms/sample
-  (rank0). Regions overlap and must not be added. Matched enabled cases with
-  identical checkpoint/output cadence took10.7004s timing-on,10.6161s off,
-  10.6689s GPU-timing on from launcher start to exit; observed on/off difference
-  +0.79%. These are single short sequential validation measurements including
-  startup/final writes, not a reliable speedup/overhead benchmark. Raw per-rank
-  maxima/responsible ranks retained in result/performance/timings.csv and result.json.
-- Resume command: sbatch --parsable --time=00:30:00
-  --export=ALL,HIT_VALIDATION_RESUME=cases512-1 job.sh production.
-  All solver sources remain as originally snapshotted; no commit/push performed.
-  Lichtenberg long Alvelius job56118625 and correlation job56278053 untouched.
-
-## Accept directional correlation validation for commit (2026-11-13)
-
-- Commit subject: `Add optional directional spatial velocity correlations`.
-- User explicitly instructed: "take this as passed and comit the changes" after
-  reviewing the JUPITER N32/N512 results and historical-platform differences.
-  The user accepts the completed JUPITER validation as sufficient for this commit,
-  overriding the requirement to await a strict historical V100 pass for this change.
-- Accepted result: analytic/direct-product and checkpoint-reference correlation
-  checks pass for both forcing methods; unaffected solver outputs match the native
-  parent exactly on JUPITER. Historical V100 differences and their measured errors
-  remain recorded above; acceptance does not turn them into an exact-match result.
-  No tests, tolerances, ground-truth data or solver behavior changed for acceptance.
-- Commit includes the diagnostic, independent runtime flag, output protection,
-  timing regions, analytic/reference tests and directly related documentation.
-  Run directories, unrelated working files and operational Alvelius extension notes
-  are excluded. No push requested. The queued Lichtenberg jobs remain untouched.
-
+- Subsequent directly related validation (2026-11-13): JUPITER N32 smoke
+  2879373 passed before the N512 campaign 2879457/resume2879599 completed.
+  Release/arch90, GCC13.3, OpenMPI5.0.5, CUDA12.6, HDF51.14.5, Stages/2025;
+  N512/RES2/CFL0.5, first50 steps, diagnostics every5 and probes every1,
+  four GH200 compute ranks plus one CPU writer, NUMA-local binding,
+  GPU-direct nonblocking pipeline/batch_peers1. Commands: bash build.sh 32;
+  sbatch job.sh smoke; after its PASSED marker, bash build.sh 512;
+  sbatch job.sh production (resume with HIT_VALIDATION_RESUME=cases512-1).
+  Both forcing methods and all timing variants passed native preservation:
+  scalar/budget/state/metadata/probes exact; shell spectra within the existing
+  rtol1e-12/atol1e-14. Independent N512 power/covariance/rho maximum errors
+  2.765e-14/6.218e-14/1.201e-14 passed unchanged reference tolerances.
+- Historical readonly gound_truth/run-55580608 comparison retained the JUPITER
+  versus V100 budget derivative/residual difference2.786e-12, exceeding the
+  original strict tolerance; no reference or tolerance was changed. The user
+  explicitly accepted the JUPITER results for commit d293766. This acceptance
+  does not turn the historical-platform difference into an exact match.
+- The related reference-reader fix validates complete float32 HDF5 datasets
+  directly rather than relying on a truncated h5dump export; N32 references
+  were rechecked and a complete N512 scratch export matched exactly.
+  Full commands, hashes, errors and chronology are retained in
+  [reader/test follow-up](jannis_test_runs.md#correlation-validation-follow-up-20261113),
+  [JUPITER validation](jannis_test_runs.md#correlation-jupiter-validation-20261113)
+  and [acceptance](jannis_test_runs.md#correlation-validation-acceptance-20261113);
+  original evidence is in runs/jupiter-correlation-20261113.
 
 ## Add independent rolling restart and snapshot intervals (2026-11-13; validated on JUPITER)
 
@@ -1776,6 +1443,13 @@ Historical record: this section and the following comment-pass record describe t
   on isolated JUPITER scratch. Earlier unrelated documentation/user files preserved.
 - Following the user's explicit instruction, commit and push this single storage
   behavior with these tests/docs before submitting the separate production run.
+
+
+- Additional I/O follow-up: a completed
+  [one-versus-four-writer benchmark](jannis_test_runs.md#checkpoint-writer-comparison-20261113)
+  and subsequent [test-field cleanup](jannis_test_runs.md#test-snapshot-cleanup-20261113)
+  are recorded separately. The storage implementation and its required
+  correctness/restart validation remain documented above.
 
 ## Add independent full-grid one-point velocity PDFs (2026-11-16)
 
@@ -1962,3 +1636,8 @@ Historical record: this section and the following comment-pass record describe t
   root CSV output, legacy startup/historical budget discrepancies recorded above,
   and overhead measured for512^3/four GH200s only. No V100/laptop/16k-grid
   performance extrapolation is presented as measured validation.
+- Related sampling study: the longer full-grid snapshot/probe comparisons,
+  bin-resolution and sampling-cadence assessment are in the
+  [PDF sampling study](jannis_test_runs.md#velocity-pdf-sampling-study-20261116).
+  That study is design evidence, not a replacement for this implementation's
+  N32/N512 solver validation or a measured GPU histogram speedup.
