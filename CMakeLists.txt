@@ -57,6 +57,7 @@ set(HIT_CPU_SOURCES
     src/setUp.c
     src/statistics.c
     src/directionalCorrelation.c
+    src/velocityPdf.c
     src/timing.c
     src/probes.c)
 set(HIT_CUDA_SOURCES
@@ -77,6 +78,7 @@ set(HIT_CUDA_SOURCES
     src/routineCheck.cu
     src/statisticsKernels.cu
     src/directionalCorrelation.cu
+    src/velocityPdf.cu
     src/probeKernels.cu
     src/transpose_kernels.cu)
 
@@ -248,4 +250,16 @@ if(HIT_BUILD_STATISTICS_TESTS)
     target_compile_definitions(checkpoint_publication_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
     target_link_libraries(checkpoint_publication_test PRIVATE
         MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
+endif()
+
+# Full-grid PDF fixture uses the production CUDA backend, with an independent
+# CPU binary-search reference and padding/nonfinite/boundary coverage.
+if(HIT_BUILD_STATISTICS_TESTS)
+    add_executable(velocity_pdf_test tests/velocity_pdf_test.cu src/velocityPdf.cu)
+    target_include_directories(velocity_pdf_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src" ${HDF5_INCLUDE_DIRS})
+    target_compile_definitions(velocity_pdf_test PRIVATE NSS=${HIT_NSS} RES=${HIT_RES})
+    target_link_libraries(velocity_pdf_test PRIVATE
+        MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
+    set_target_properties(velocity_pdf_test PROPERTIES LINKER_LANGUAGE CXX)
 endif()

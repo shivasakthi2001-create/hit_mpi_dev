@@ -151,12 +151,15 @@ typedef struct case_config_t {
   int timing_enabled;
   int gpu_timing_enabled;
   int timing_warmup_steps;
+  int pdf_enabled, pdf_every;
+  const char *pdf_file;
   int correlation_enabled, correlation_every;
   const char *correlation_file, *directional_spectrum_file;
 } case_config_t;
 
 #include "probes.h"
 #include "statistics.h"
+#include "velocityPdf.h"
 #include "output_paths.h"
 
 //ONLY FOR NY=NX
@@ -231,9 +234,9 @@ float sumElements2(float2* buffer);
 //F
 
 void copyVectorField(vectorField u1,vectorField u2);
-void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL);
+void F( vectorField u, vectorField r,float* Delta, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL, velocity_pdf_recorder *pdf = NULL);
 
-float Fdt( vectorField u, vectorField r,float* Delta,float Cf, float cfl, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL);
+float Fdt( vectorField u, vectorField r,float* Delta,float Cf, float cfl, double *max_speed = NULL, probe_recorder *probes = NULL, double *minimum = NULL, double *maximum = NULL, velocity_pdf_recorder *pdf = NULL);
 
 void mpiCheck(int error, const char* function );
 

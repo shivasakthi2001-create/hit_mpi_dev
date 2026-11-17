@@ -1776,3 +1776,189 @@ Historical record: this section and the following comment-pass record describe t
   on isolated JUPITER scratch. Earlier unrelated documentation/user files preserved.
 - Following the user's explicit instruction, commit and push this single storage
   behavior with these tests/docs before submitting the separate production run.
+
+## Add independent full-grid one-point velocity PDFs (2026-11-16)
+
+- Behavioral commit subject: `Add configurable full-grid velocity PDFs`.
+  Implements the user's full-grid choice,
+  replacing the earlier proposed spatial subset for this diagnostic. Existing
+  unrelated working-tree changes and earlier analysis records are preserved.
+- New runtime `application.velocity_pdf` group: `enabled=false` by default,
+  `every=100`, `file="statistics/velocity_pdf.csv"`. Missing group is disabled.
+  Enabled mode requires an explicit positive integer cadence and filename;
+  malformed/unknown settings and collisions with other output files abort with
+  an error. The exclusive-create output requires a fresh filename/root for each
+  restart segment rather than silently truncating or appending duplicate samples.
+- Counts all N^3 physical points for each of u/v/w once per selected full step,
+  in the first nonlinear RHS immediately after the last velocity inverse FFT.
+  Uses the existing physical y-slab layout, skipping the two padded z floats per
+  row and dividing raw C2R values by N^3. This is the solver's phase-shifted
+  lattice: fractional translation can change finite-grid histogram counts;
+  this is not interpolation to the fixed Eulerian probes. No extra FFT, field
+  copy, RNG consumption, or change to the state/forcing is introduced. RK3 is
+  the supported production path; the compiled legacy RK2 call site is wired
+  consistently but is not exposed as a selectable integrator or runtime-tested.
+- Fixed common raw-velocity bounds [-12,12] with 256 nonuniform bins: 48 over
+  [-12,-4], 160 over [-4,4], 48 over [4,12], widths 1/6, 0.05, 1/6 respectively.
+  Left-inclusive/right-exclusive intervals, with +12 included in the final bin.
+  Canonical double rational edges and edge-roundoff correction keep CPU/GPU bin
+  definitions consistent. No instantaneous mean/RMS rescaling is performed.
+- Save each sample separately for physical-time-weighted postprocessing:
+  `step,time,dt,component,bin,bin_left,bin_right,count,pdf,total,underflow,overflow,nonfinite`.
+  Absolute completed-step cadence; sample refers to the state before advancing
+  that step and records its accepted/clipped dt. No synthetic final-state sample.
+  uint64 counts; density=count/(N^3*actual bin width), including tail mass in the
+  denominator. Under/overflow counts are retained and repeated on each component
+  row; sum them only once per component/sample. Nonfinite physical values cause
+  an error. Histogram plus tail/nonfinite counts must equal N^3 per component.
+  Existing scalar/probe cadence is independent. Temporal pooling is not added.
+- Persistent GPU buffers allocated once, reused and freed at shutdown: 256*777*8
+  partial bytes +777*8 final bytes =1,597,512 bytes/GPU (~1.524 MiB), plus6,216
+  pinned host bytes/rank and two synchronization events. Each histogram block
+  uses6,216 shared bytes. Runtime/event bookkeeping and optional timing-event
+  pool storage are additional. Disabled mode creates no PDF buffers/file/kernels.
+- Shared 64-bit per-block atomics and a second small reduction produce777
+  counters/rank; async D2H copies6,216 bytes on the existing transfer stream.
+  Host waits only for MPI visibility, then one MPI_SUM on COMPUTE_COMM writes
+  the global sample on compute rank0. Reuses existing CPU statistics-writing
+  convention; this task does not offload statistics to the four field writers.
+- Timing regions separate GPU histogram/reduction, GPU D2H, CPU enqueue, CPU D2H
+  enqueue, host wait, MPI reduction and CSV output. GPU intervals use asynchronous
+  CUDA events; no synchronization is introduced solely to read timers. Regions
+  use existing maximum/rank reduction and compile away in timing-disabled builds.
+  Inclusive diagnostics/RHS and overlapped regions must not be summed.
+- Validation driver: `tests/validate_velocity_pdf.py`; analytic CUDA/MPI fixture:
+  `tests/velocity_pdf_test.cu`; instructions: `tests/VELOCITY_PDF_TEST.md`.
+  JUPITER working/provenance directory:
+  `/e/scratch/training2659/weckesser1/hit-velocity-pdf-20261116`, local operational
+  copy `runs/jupiter-velocity-pdf-20261116`. Base HEAD4b31d10 plus the recorded
+  feature-only overlay, excluding unrelated working-tree/user files. Read-only
+  regression source remains `gound_truth/run-55580608` (JUPITER copy in sibling
+  `hit-correlation-20261113/ground-truth`). No reference data changed.
+- Build commands: `source modules.sh; bash build.sh 32`,
+  `sbatch job.sh smoke`, `source modules.sh; python3 postcheck.py smoke`, then
+  `bash build.sh 512` and `sbatch job.sh production`. CMake uses
+  `-DHIT_CONFIG_FILE=build-config-N-MODE.conf -DHIT_BUILD_STATISTICS_TESTS=ON
+  -DCMAKE_CUDA_ARCHITECTURES=90 -DCMAKE_BUILD_TYPE=Release`; targets hitMPI and
+  velocity_pdf_test. Three config/build modes: timing CPU on/GPU off, CPU+GPU on,
+  and timing entirely off. Compiler/configs, source archive, binary SHA256s,
+  module versions, hardware topology, Slurm allocation and exact configs retained.
+- Placement: training2659/booster, one exclusive GH200 node, four compute MPI
+  ranks/GH200 GPUs and four CPU writer ranks, one writer on each GPU's local
+  Grace CPU/NUMA domain; `HIT_IO_RANKS=4`, `OMP_NUM_THREADS=1`,
+  `mpirun --bind-to none --oversubscribe -np 8 rank-launch.sh hitMPI`.
+  Topology-discovered affinity uses separate local compute/writer cores.
+- N32 smoke job2940451 PASSED before building N512: one/four-rank exact analytic
+  counts for every edge/neighboring float, padding poisoned with NaNs, real
+  nonfinites, outliers, constants, component separation and buffer reuse. Both
+  forcing methods against old binaries, explicit disabled PDFs, enabled PDFs, all three timing
+  builds, cadence3/5, invalid zero/missing cadence and output collision checked.
+  Native flow/budget, probes and full checkpoints/snapshots exact; spectra and
+  directional outputs pass existing tolerances. Split25+25 vs continuous50 state
+  and PDF counts/clocks exact. Count conservation/density and scalar-moment
+  bounds passed. Phase-aware independent double SciPy FFT of saved step25:
+  v/w counts exact; u differs by at most one point/bin (CDF3.05176e-5), all
+  classification differences within3.13e-6 velocity of a bin edge. Exact backend
+  reference remains bit-identical; this separate FFT cross-check is approximate.
+- N512 first job2940536 passed exact one/four-rank backend tests and native
+  negative-damping state/probe/flow/budget comparisons, then stopped on a new
+  scalar-versus-PDF moment check at step0. Historical legacy symmetry does not
+  repair the fresh input at startup, so its spectral variances differ from the
+  actual physical C2R field before its first update. Recorded spectral second
+  moments u/v/w=2.04173961/1.29164200/1.36804493 versus PDF-enforced bounds
+  [1.91561923,2.03266826]/[1.18524912,1.27557735]/[1.23910629,1.32991299].
+  This is pre-existing: scalar outputs are byte-identical to the native old
+  binary. Do not change initial fields, repair scheduling or historical truth
+  as part of the PDF feature. The validator explicitly records this legacy
+  step0 discrepancy; all later samples and production Alvelius moments must
+  satisfy the original bounds. This adjustment changes a newly added test,
+  not an existing ground-truth tolerance or solver behavior.
+- N512 production numerical checks have passed in job2940562: both forcing
+  methods against native old binaries, explicit and absent PDF groups, enabled
+  mode, all timing variants, and split25+25 continuation. Field checkpoints,
+  snapshots, scalar/budget CSVs and probes are exact; shell/directional outputs
+  meet existing tolerances. Phase-aware independent double SciPy FFT of the
+  full saved512^3 field: maximum bin-count differences u/v/w=11/13/12,
+  maximum CDF errors7.451e-8/6.706e-8/6.706e-8. All differences fit near-edge
+  classification ambiguity with velocity tolerances1.418e-5/1.385e-5/1.540e-5;
+  exact backend/CPU tests still require exact uint64 equality.
+- Historical V100 comparison retains the previously accepted JUPITER numerical
+  differences without changing the existing rtol1e-12/atol1e-14: flow and shell
+  spectra pass; maximum TKE error2.22045e-15, shell energy8.67362e-19. Budget
+  derivative/residual max2.78533e-12 remains outside that strict tolerance, and
+  is not called a byte-for-byte or strict historical-budget pass. Its complete
+  CSV is byte-identical to the native old binary; this feature introduces no
+  additional difference. All measured historical errors remain in JSON.
+- N512 continuation job2940562 COMPLETED0,10m14s; first50-step numerical
+  validation PASSED against native baselines with the explicitly recorded
+  historical differences above. Maximum native differences: flow/budget0,
+  shell spectrum1.735e-18, directional correlation8.882e-16, directional spectrum
+  4.441e-16; all within unchanged existing tolerances. Historical probes:
+  velocity/time/dt/step/phase_shift exact, positions max1.11022e-16. All feature
+  numerical assertions, restart checks and benchmark invocations completed.
+  The first stopped job2940536 is retained as an honest failed test attempt,
+  not erased or described as a pass; its cause and test adjustment are above.
+- Overhead configuration: N512/RES2/CFL0.5, Alvelius P1/seed1000/k_f2,
+  restarting the same full step120000 field, GPU-direct/nonblocking pipelined
+  transpose with batch_peers1, four GH200s/four local Grace writers, NVTX off.
+  Existing flow/spectra/budget/directional outputs every5, probes every1,
+  rolling full checkpoint every1000 and final, snapshots every5000. Identical
+  source/compiler/placement/output cadence per pair; only PDF enabled differs.
+  Three alternating on/off1000-step pairs, first10 steps excluded from timing:
+  990 timed steps,9 timed PDF samples per enabled run (10 CSV samples total).
+  Regression validation remains restricted to first50; these longer runs
+  measure timing, not rejection based on later chaotic divergence.
+- Mean timestep duration from compute-communicator maximum accumulated rk_step
+  time/calls (responsible ranks retained in CSV): PDFs off38.602532ms,
+  every100 on38.636285ms, difference0.033753ms/step. Paired overheads
+  0.028976%,0.134914%,0.098477%; mean0.087456%, median0.098477%.
+  These are short-run observations, not a precise universal overhead constant.
+  No speedup claim and no averaging rank-zero-local results as the primary metric.
+- PDF region means of each run's maximum-rank time/call: GPU histogram+block
+  reduction1.589103ms (rank2 all3), GPU D2H0.025107ms (rank0), CPU kernel/timing
+  enqueue0.124870ms (ranks3/1/0), CPU D2H enqueue0.005980ms (rank0), host wait
+  0.004808ms (rank0), MPI0.017962ms (rank1), CSV output1.242236ms (rank0).
+  Enqueue timings include optional event bookkeeping. Regions overlap or nest;
+  their sum is not the critical-path or total timestep overhead.
+- Dense cadence-one200-step pair (190 timed): off38.574492ms/step,
+  on40.283989ms/step, +1.709497ms/+4.431678%. One pair, not a repeated
+  performance confidence interval; shows that full-grid every-step sampling is
+  measurable even though cadence100 overhead is small. Production sampling
+  recommendation remains100, independently configurable from other diagnostics.
+- Timing instrumentation controls used identical enabled-PDF/every1001000-step
+  configs and placement. CPU-only timing max-rank rk_step38.361022ms; CPU+GPU
+  timing38.636285ms (+0.717559% extra GPU event timing). Timing-disabled builds
+  have no per-step instrumentation or timing CSV, so compare externally timed
+  mpirun completion of ALL ranks for that control: off47.636330s, CPU-only on
+  47.701362s (+0.136517%); CPU+GPU mean48.223618s (+1.232858% vs off).
+  External figures include setup/final I/O, and CPU-only/off have one control
+  each; do not treat these noisy whole-invocation estimates as precise pure
+  steady-state timer costs. Rank-zero printed timestep means are supplemental
+  only, explicitly labelled in JSON rather than substituted for rank maxima.
+- Measured PDF CSV size at1000 steps/every100:1,192,157bytes for10 samples,
+  or ~0.60MB for500 steps/every100 (five samples, run-dependent integer lengths).
+  Dense200-step file23,841,452bytes. No extra full-field snapshots are needed.
+- Reproduction and results retained locally in
+  `runs/jupiter-velocity-pdf-20261116`: `validation-summary.json`,
+  `production-summary.json`, `smoke-summary.json`, `overhead.csv`,
+  `source-provenance.json`, and extracted `artifacts/` from the CRC-read and
+  path-validated224-member `validation-artifacts.tar.gz`. Includes original
+  executed driver, build/job/module/rank scripts, every config/solver log,
+  raw PDF/flow/budget/timing CSVs, source archive and hashes, exact comparison
+  assertions, hardware/topology and allocations. Full generated checkpoint/
+  snapshot/probe comparisons were performed remotely; large fields were not
+  downloaded and ground truth was not changed. `job-accounting.txt` separately
+  records smoke166s, first-attempt93s, continuation614s at288 billed CPUs:
+  total69.84 core-hours including the failed assertion attempt.
+- Final working source differs from the tested source archive only in explanatory
+  comments/whitespace in run.conf, F.c and velocityPdf.cu; executable-token
+  equality checked and both hashes recorded. The repository validation driver
+  additionally checks reuse fingerprints; the exact executed driver is retained
+  in artifacts. No solver logic changed after the passing tests.
+  Commit and push authorized by Jannis on2026-11-17.
+- Remaining limitations: fixed bounds/bins (tail counters expose future clipping),
+  no in-solver time average or guarantee of statistically independent samples,
+  finite phase-shifted lattice rather than fixed-grid dephasing, synchronous
+  root CSV output, legacy startup/historical budget discrepancies recorded above,
+  and overhead measured for512^3/four GH200s only. No V100/laptop/16k-grid
+  performance extrapolation is presented as measured validation.

@@ -20,7 +20,7 @@ void copyVectorField(vectorField u1,vectorField u2){
 
 }
 
-float Fdt( vectorField u, vectorField r,float* Delta,float Cf, float cfl, double *max_speed, probe_recorder *probes, double *minimum, double *maximum)
+float Fdt( vectorField u, vectorField r,float* Delta,float Cf, float cfl, double *max_speed, probe_recorder *probes, double *minimum, double *maximum, velocity_pdf_recorder *pdf)
 {
         float dt=0.0f;
 
@@ -63,6 +63,9 @@ START_RANGE("FFT",4)
 
         fftBack1T_B(u.z,2);
         if (probes) sample_probes(u, Delta, probes);
+        // All three components are physical on the existing phase-shifted lattice.
+        // Full-grid PDF sampling needs no interpolation or extra inverse FFT.
+        if (pdf) sample_velocity_pdf(pdf,u);
 ///*
         // Encode minima as maxima of -u, allowing one MPI_MAX for all extrema.
         static const float initial[10] = {0,0,0,0,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY,-INFINITY};
@@ -141,7 +144,7 @@ END_RANGE
 }
 
 
-void F( vectorField u, vectorField r,float* Delta, double *max_speed, probe_recorder *probes, double *minimum, double *maximum)
+void F( vectorField u, vectorField r,float* Delta, double *max_speed, probe_recorder *probes, double *minimum, double *maximum, velocity_pdf_recorder *pdf)
 {
 	
 	// Calculate vorticity w and move u to u_w workarray	
@@ -211,6 +214,9 @@ START_RANGE("FFT",4)
 
         fftBack1T_B(u.z,2);
         if (probes) sample_probes(u, Delta, probes);
+        // All three components are physical on the existing phase-shifted lattice.
+        // Full-grid PDF sampling needs no interpolation or extra inverse FFT.
+        if (pdf) sample_velocity_pdf(pdf,u);
         // Sample the first-substep physical velocity already used by the RHS.
         // Later substeps and steps without statistics pass NULL.
         if (max_speed) collect_physical_statistics(u, max_speed, minimum, maximum);

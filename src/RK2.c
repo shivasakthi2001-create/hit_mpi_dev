@@ -93,6 +93,7 @@ int RK2step(vectorField u,float* time, case_config_t *config)
     FILE *statistics_file = open_statistics(config);
     FILE *spectrum_file = open_energy_spectrum(config);
     probe_recorder *probes = open_probes(config);
+    velocity_pdf_recorder *pdf = open_velocity_pdf(config);
     flow_statistics stats;
     turnover_history turnovers = {};
     budget_history budget = {};
@@ -141,7 +142,8 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	copyVectorField(uw,u);	
 
 	F(uw,r,Delta_1,sample_statistics ? &stats.max_speed : NULL,probes,
-        sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL);
+        sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL,
+        pdf && counter % config->pdf_every == 0 ? pdf : NULL);
 
 	dt=calcDt(uw,u,config);
     if(!isfinite(dt) || dt<=0) {fprintf(stderr,"Invalid RK2 timestep\n");MPI_Abort(MPI_COMM_WORLD,1);abort();}
@@ -155,6 +157,7 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
     write_probes(probes, counter, time_elapsed, dt);
+    if(pdf && counter % config->pdf_every == 0) write_velocity_pdf(pdf,counter,time_elapsed,dt);
 
 	RK2_step_1(uw,u,r,REYNOLDS,dt,Cf,kf);
 
@@ -183,6 +186,7 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	//End of step
 	}
 	
+    close_velocity_pdf(pdf);
     close_probes(probes);
     close_statistics(statistics_file);
     close_statistics(spectrum_file);

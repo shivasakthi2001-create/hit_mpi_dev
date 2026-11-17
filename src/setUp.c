@@ -1,5 +1,6 @@
 #include "turH.h"
 #include "directionalCorrelation.h"
+#include "velocityPdf.h"
 #include "symmetry.h"
 #include "async_checkpoint.h"
 #include "checkpoint_output.h"
@@ -369,6 +370,7 @@ void starSimulation(void){
 
     configure_checkpoint_output(&config,&case_config,output_root_value);
     configure_directional_correlation(&config,&case_config,output_root_value);
+    configure_velocity_pdf(&config,&case_config,output_root_value);
 
 	// Initialize CUDA/FFT resources after validating the configuration.
     setUp();

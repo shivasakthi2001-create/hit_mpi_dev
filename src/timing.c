@@ -53,7 +53,12 @@ static const char *region_names[HIT_TIMER_COUNT] = {
   "correlation_total",
   "correlation_mpi",
   "correlation_wait",
-  "correlation_output"
+  "correlation_output",
+  "pdf_launch",
+  "pdf_d2h",
+  "pdf_wait",
+  "pdf_mpi",
+  "pdf_output"
 #ifdef HIT_ENABLE_GPU_TIMING
   ,"gpu_forcing_stream",
   "gpu_symmetry",
@@ -68,7 +73,9 @@ static const char *region_names[HIT_TIMER_COUNT] = {
   "gpu_correlation_reduce",
   "gpu_correlation_ifft",
   "gpu_correlation_d2h",
-  "gpu_correlation_h2d"
+  "gpu_correlation_h2d",
+  "gpu_pdf_histogram",
+  "gpu_pdf_d2h"
 #endif
 };
 

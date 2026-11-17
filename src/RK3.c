@@ -302,6 +302,7 @@ int RK3step(vectorField u,double* time,int starting_counter,case_config_t *confi
     FILE *spectrum_file = open_energy_spectrum(config);
     directional_correlation_recorder *correlation = open_directional_correlation(config);
     probe_recorder *probes = open_probes(config);
+    velocity_pdf_recorder *pdf = open_velocity_pdf(config);
     flow_statistics stats;
     turnover_history turnovers = {};
     budget_history budget = {};
@@ -392,7 +393,8 @@ END_RANGE
     hit_gpu_timing_begin(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
 START_RANGE("F+Dt",6)
 	dt=Fdt(uw,r,Delta_1,Cf,config->CFL,sample_statistics ? &stats.max_speed : NULL,probes,
-        sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL);
+        sample_statistics ? stats.minimum : NULL, sample_statistics ? stats.maximum : NULL,
+        pdf && counter % config->pdf_every == 0 ? pdf : NULL);
 END_RANGE
     hit_gpu_timing_finish(HIT_TIMER_GPU_RHS_STREAM,compute_stream);
     if(hit_timing_active()) hit_timing_add(HIT_TIMER_RHS_TOTAL,hit_timing_now()-rhs_1,0);
@@ -431,6 +433,7 @@ END_RANGE
     diagnostics_timer=hit_timing_active() ? hit_timing_now() : 0.0;
     if (sample_statistics) write_statistics(statistics_file, time_elapsed, dt, &stats);
     write_probes(probes, counter, time_elapsed, dt);
+    if(pdf && counter % config->pdf_every == 0) write_velocity_pdf(pdf,counter,time_elapsed,dt);
     if(hit_timing_active())
       hit_timing_add(HIT_TIMER_DIAGNOSTICS,hit_timing_now()-diagnostics_timer,0);
     double rk_update_timer=hit_timing_active() ? hit_timing_now() : 0.0;
@@ -593,6 +596,7 @@ timer = MPI_Wtime()-timer;
   if(RANK==0){
           printf("\nTotal time: %3.6f sec, Average: %3.6f sec/iter \n\n",total_timer,total_timer/(double)(counter_in>1 ? counter_in-1 : 1));
 	}
+    close_velocity_pdf(pdf);
     close_probes(probes);
     close_statistics(statistics_file);
     close_directional_correlation(correlation);
