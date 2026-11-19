@@ -216,8 +216,8 @@ void read_checkpoint(vectorField u,double* time_elapsed,int* counter,const char*
 //Random
 
 int randomNumberGen(int T);
-void seedGen(void);
-void genDelta(float* Delta);
+
+void genDelta(float* Delta,unsigned long long step);
 
 
 //Fft

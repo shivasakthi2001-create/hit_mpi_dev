@@ -533,7 +533,7 @@ One compact force realization is generated per accepted full timestep from its
 starting velocity and actual endpoint-clipped dt, and added to every RK RHS
 stage including the RHS history. Alvelius uses the existing advective/viscous
 limits with configured CFL, without negative damping's CFL/Cf restriction.
-The random phase-shift generator remains unchanged in this implementation stage.
+The phase-shift generator is selected independently by `application.phase_shift.random`; see the phase-shift controls below.
 
 For Alvelius the existing budget power_input column samples
 <u_n.f_n> + dt/2*<|f_n|^2>, using the actual stored force coefficients and
@@ -699,3 +699,45 @@ compatibility. To avoid a separate final dump when the final checkpoint already
 provides the desired field, set `write.file="-"` and any configured legacy
 `write.U/V/W` names to `"-"`. This does not disable the final restart controlled
 by `checkpoints.write_final`.
+
+
+### Timestep-varying phase-shift controls
+
+```text
+phase_shift : { random = true; seed = 2000; };
+```
+
+Place this group inside `application`. `random=true` generates three fractions
+in [0,1) for each absolute completed-step index, using host Philox4x32-10 and
+counter `(step_low32, step_high32, component, 0x50485331)`. The first output
+word's upper 24 bits divided by 2^24 produce an exactly representable float.
+The counter domain is separate from Alvelius forcing. RK2/RK3 retain their
+existing three substep offsets and signs; only the base shift varies.
+All compute ranks generate the same base shift without a new per-step collective.
+
+`random=false` deliberately reseeds libc `rand` each step, repeating the same
+three fractions. Set `seed=1000` for the historical sequence. This mode is for
+comparison/testing, and its sequence is libc-platform dependent. An absent
+group retains repeated seed 1000; a present group requires a Boolean `random`.
+An omitted seed defaults to 2000 in varying mode or 1000 in repeated mode.
+The supplied run.conf explicitly enables varying mode.
+
+Seeds accept a nonnegative integer, a decimal uint64 string, or `"RANDOM"`.
+Repeated-mode seeds must fit unsigned int; RANDOM in that mode resolves a
+32-bit key. RANDOM means resolve once at startup, not draw a new key each step.
+An unchanged RANDOM restart restores the parent's resolved key.
+
+All full/reduced, synchronous/asynchronous checkpoint writers save the captured
+`phase_shift_metadata` dataset: four little-endian uint64 values
+`[version=1, varying, RANDOM_selector, resolved_seed]`. Absolute time/step remain
+in the existing checkpoint fields; no evolving RNG state is needed. The phase
+controls, RNG version and counter convention are recorded beside flow statistics
+in the existing `.forcing.txt` provenance file.
+Missing phase metadata is explicitly classified as a legacy/new experiment;
+changed mode, key or seed selector likewise warns and resets sampled accumulation
+histories while retaining parent time/step and velocity. Existing protection of
+new-experiment output paths applies. Malformed phase metadata is fatal.
+
+Repeating and varying trajectories intentionally diverge; historical ground-truth
+regression uses repeated seed 1000. This option does not itself establish that
+aliasing or the observed component-energy deficit has been removed.

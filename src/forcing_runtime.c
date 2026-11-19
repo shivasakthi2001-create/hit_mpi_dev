@@ -52,7 +52,9 @@ void h5ok(herr_t result) {if(result<0) fail("forcing checkpoint metadata HDF5 fa
 // Describe fields by name and C member offset, letting HDF5 convert scalar types
 // rather than treating an in-memory struct (including padding) as file bytes.
 hid_t metadata_type() {
-    hid_t t=H5Tcreate(H5T_COMPOUND,sizeof(forcing_record));if(t<0) fail("create forcing metadata type");
+    // The phase snapshot is carried in memory only; keep the original forcing
+    // compound extent unchanged and write phase metadata separately.
+    hid_t t=H5Tcreate(H5T_COMPOUND,HOFFSET(forcing_record,phase));if(t<0) fail("create forcing metadata type");
 #define MEMBER(name,type) h5ok(H5Tinsert(t,#name,HOFFSET(forcing_record,name),type))
     MEMBER(version,H5T_NATIVE_INT);MEMBER(method,H5T_NATIVE_INT);MEMBER(enabled,H5T_NATIVE_INT);
     MEMBER(random_seed,H5T_NATIVE_INT);MEMBER(symmetry,H5T_NATIVE_INT);MEMBER(forcing_kf,H5T_NATIVE_INT);MEMBER(seed,H5T_NATIVE_ULLONG);
@@ -154,6 +156,7 @@ void changed(const char *key,double old_value,double new_value) {
 // resolve one seed for all compute ranks, and derive the shared power/viscosity.
 void forcing_configure(config_t *cfg) {
     configured=true;current={};current.version=1;
+    phase_shift_configure(cfg);
     const char *method="negative_damping";
     if(config_lookup(cfg,"application.forcing_method") && !config_lookup_string(cfg,"application.forcing_method",&method)) fail("forcing_method must be a string");
     if(!strcmp(method,"alvelius")) current.method=1;
@@ -308,7 +311,7 @@ void forcing_restore_histories(budget_history *b,turnover_history *t) {
     t->initialized=saved.turnover_initialized;t->time=saved.turnover[0];t->rate=saved.turnover[1];t->turnovers=saved.turnover[2];
 }
 // Return plain values so asynchronous writers cannot observe later mutations.
-forcing_record forcing_snapshot() {return current;}
+forcing_record forcing_snapshot() {forcing_record record=current;record.phase=phase_shift_snapshot();return record;}
 // Write the same record for synchronous and asynchronous checkpoints. With
 // several I/O ranks, all join the collective transfer but only writer 0 selects
 // data; empty selections on the other writers prevent competing scalar writes.
@@ -329,12 +332,14 @@ void forcing_write_metadata(hid_t file,const forcing_record &record) {
     h5ok(H5Dwrite(dataset,type,space,file_space,transfer,&record));
     h5ok(H5Pclose(transfer));h5ok(H5Sclose(file_space));
     h5ok(H5Dclose(dataset));h5ok(H5Sclose(space));h5ok(H5Tclose(type));
+    phase_shift_write_metadata(file,record.phase);
 }
 // Read one parent record, broadcast it, and classify continuation versus a new
 // experiment. A file with no forcing dataset is explicitly treated as legacy.
 // Check scalar shape and every required member before H5Dread; value checks
 // alone cannot detect missing seed fields or a malformed array dataspace.
 void forcing_read_metadata(const char *filename) {
+    if(phase_shift_read_metadata(filename)) new_experiment=true;
     int present=0;
     if(RANK==0) {
         hid_t file=H5Fopen(filename,H5F_ACC_RDONLY,H5P_DEFAULT);if(file<0) fail("open forcing metadata");
@@ -381,7 +386,7 @@ bool forcing_restart_viscosity(double old_nu) {
     return true;
 }
 // Record effective controls, resolved RNG key/counter convention and parentage.
-// Phase shifts are still the separately deferred repeated-seed implementation.
+// Include effective phase-shift controls and their independent RNG domain.
 void forcing_provenance(const case_config_t *config,const char *restart) {
     const char *path=config->statfile;
     if(RANK!=0 || !configured) return;
@@ -389,8 +394,9 @@ void forcing_provenance(const case_config_t *config,const char *restart) {
     if(new_experiment) protect_new_outputs(config,restart);
     const std::string name=std::string(path)+".forcing.txt";
     FILE *file=fopen(name.c_str(),"wx");if(!file) fail("forcing provenance exists or cannot be created; choose a fresh output path");
-    fprintf(file,"method=%s\nenabled=%d\nenergy_in=%.17g\nnu=%.17g\nk_min=1\nk_max=%.17g\nk_peak=%.17g\nsigma=%.17g\nseed_selector=%s\nresolved_seed=%llu\nrng=Philox4x32-10-v1\nmode_key=((kx*N+ky)*(N/2+1)+kz); counter=(mode_low,mode_high,step_low,step_high)\nphase_shifts=legacy_repeated_seed_1000\nsymmetry=%s\nnew_experiment=%d\n",
+    fprintf(file,"method=%s\nenabled=%d\nenergy_in=%.17g\nnu=%.17g\nk_min=1\nk_max=%.17g\nk_peak=%.17g\nsigma=%.17g\nseed_selector=%s\nresolved_seed=%llu\nrng=Philox4x32-10-v1\nmode_key=((kx*N+ky)*(N/2+1)+kz); counter=(mode_low,mode_high,step_low,step_high)\nsymmetry=%s\nnew_experiment=%d\n",
         current.method ? "alvelius" : "negative_damping",current.enabled,current.energy_in,1.0/REYNOLDS,current.k_max,current.k_peak,current.sigma,current.random_seed ? "RANDOM" : "numeric",current.seed,current.symmetry ? "direct" : "legacy",new_experiment);
     fprintf(file,"forcing_kf=%d\nN=%d\nRES=%.17g\nCFL=%.17g\ncompute_ranks=%d\nparent_checkpoint=%s\n",current.forcing_kf,N,(double)RES,(double)config->CFL,SIZE,restart ? restart : "");
+    phase_shift_provenance(file);
     if(fclose(file)) fail("close forcing provenance");
 }

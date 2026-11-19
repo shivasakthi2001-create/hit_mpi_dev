@@ -2,6 +2,7 @@
 #define HIT_FORCING_RUNTIME_H
 #include <stdint.h>
 #include <hdf5.h>
+#include "phaseShiftRuntime.h"
 // Solver-facing forcing lifecycle and restart interface. Include after turH.h,
 // which supplies vectorField, case_config_t and sampled-history declarations.
 // Plain values are snapshotted with asynchronous checkpoints; no live pointers.
@@ -16,6 +17,7 @@ struct forcing_record {
     // Fixed slot order is documented at forcing_capture_histories; these are
     // sampled/trapezoidal history values and have no mutable RNG state.
     double budget[8], turnover[3];
+    phase_shift_record phase; // captured with the velocity for CPU writers
 };
 // Startup: parse on compute ranks, reconcile a parent record if restarting,
 // then write provenance and create selected resources after velocity loading.

@@ -120,7 +120,7 @@ int RK2step(vectorField u,float* time, case_config_t *config)
 	
 	//Generate delta for dealiasing	
 	
-	genDelta(Delta);
+	genDelta(Delta,(unsigned long long)counter);
 	
 
 	//printf("\n%f,%f,%f\n",Delta[0],Delta[1],Delta[2]);	

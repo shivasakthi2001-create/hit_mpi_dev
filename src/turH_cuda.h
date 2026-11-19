@@ -132,8 +132,8 @@ int  RK3step(vectorField u,double* time,int starting_counter,case_config_t *conf
 //Random
 
 int randomNumberGen(int T);
-void seedGen(void);
-void genDelta(float* Delta);
+
+void genDelta(float* Delta,unsigned long long step);
 
 
 //Fft

@@ -263,3 +263,9 @@ if(HIT_BUILD_STATISTICS_TESTS)
         MPI::MPI_CXX CUDA::cudart CUDA::cublas CUDA::cufft libconfig::libconfig)
     set_target_properties(velocity_pdf_test PROPERTIES LINKER_LANGUAGE CXX)
 endif()
+
+# Portable tests for restart-indexed phase shifts use the production core.
+if(HIT_BUILD_STATISTICS_TESTS)
+    add_executable(phase_shift_core_test tests/phase_shift_core_test.cpp)
+    target_include_directories(phase_shift_core_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endif()

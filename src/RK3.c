@@ -357,7 +357,7 @@ START_RANGE("frcng_Dealias",1)
 
 	//Generate delta for dealiasing	
 	
-	genDelta(Delta);
+	genDelta(Delta,(unsigned long long)counter);
 	
 
 	//printf("\n%f,%f,%f\n",Delta[0],Delta[1],Delta[2]);	

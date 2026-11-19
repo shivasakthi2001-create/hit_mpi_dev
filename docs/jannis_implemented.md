@@ -1641,3 +1641,157 @@ Historical record: this section and the following comment-pass record describe t
   [PDF sampling study](jannis_test_runs.md#velocity-pdf-sampling-study-20261116).
   That study is design evidence, not a replacement for this implementation's
   N32/N512 solver validation or a measured GPU histogram speedup.
+
+## Select timestep-varying or repeated phase shifts (2026-11-19)
+
+- Commit subject: `Add restart-reproducible varying phase shifts`.
+  Commit and push authorized by Jannis on2026-11-19 after reviewing validation.
+- Request: implement timestep-varying shifts, retain identical repeated shifts
+  through a runtime config flag, test on JUPITER using AGENTS.md, document here.
+- `application.phase_shift.random=true` uses Philox4x32-10 with the absolute
+  step and component in a separate `0x50485331` counter domain; seed defaults
+  to2000. `false` repeats libc rand draws and seed1000 reproduces legacy behavior.
+  Absent group defaults to repeated1000 for older configs; supplied run.conf
+  explicitly enables varying mode. Strict Boolean/seed type/range validation;
+  uint64 decimal strings and startup-resolved RANDOM keys are supported.
+- RK2/RK3 pass absolute counter, preserving the existing substep shifts. Varying
+  generation uses host arithmetic and no new per-step MPI/CUDA synchronization.
+  Existing timing-disabled guards remain intact; generation stays inside the
+  existing forcing/dealias host timing region, with no new GPU work.
+- Checkpoints carry a separate four-uint64 phase metadata dataset. The existing
+  forcing schema remains unchanged. Value snapshots carry phase controls to all
+  asynchronous CPU writers, including four-writer collective HDF5 output.
+  Matching RANDOM restarts recover saved keys; legacy/mode/key/selector changes
+  warn, reset sampled histories and require fresh experiment output paths.
+  Parent time/step and velocity are retained; malformed metadata aborts.
+- Existing user-owned tests/phase_shift_test.py and PHASE_SHIFT_TEST.md were read
+  but not changed or adopted as our implementation. Added portable core and
+  solver integration tests instead; repeated mode compares against pre-change
+  native binaries, while varying mode checks replay and continuous/split state.
+- Validation status at2026-11-19 10:40 CET: **GPU numerical validation pending**.
+  Current N32 source compiles in CPU-only timing, CPU+GPU-event timing, and
+  timing-disabled builds. Production host core test passes its Philox known-answer,
+  replay, range, component distribution and high-step/high-seed-bit assertions.
+  No N512 build/run was started: passing N32 numerical smoke is still required.
+- JUPITER account training2659, partition booster, one exclusive node, four GH200
+  compute ranks plus four Grace CPU writers pinned to their GPU-local NUMA nodes.
+  Modules: Stages/2025 GCC13.3 OpenMPI5.0.5 CUDA12 HDF5 1.14.5 CMake,
+  SciPy-bundle2024.05 h5py3.12.1; CMake Release/CUDA architecture90,
+  HIT_BUILD_STATISTICS_TESTS=ON. Each timing build derives its compile controls
+  from the recorded build-config-32-{on,gpu,off}.conf, NSS32/RES2.
+- Remote root `/e/scratch/training2659/weckesser1/hit-phase-shifts-20261119`;
+  local evidence `runs/jupiter-phase-shifts-20261119`. Reproduce builds with
+  `bash -l build.sh 32`; host check `build32-on/phase_shift_core_test`.
+  Submit `sbatch job.sh smoke`. The corrected driver rebuilds N32, runs all smoke
+  checks and independent Python phase references, and only after the passing
+  smoke marker builds N512 and runs production validation in the same allocation.
+  This prepared chain is not described as a completed test.
+- Job3001063 was initially requeued after node initialization failure; when it
+  eventually ran, the driver failed before solver execution on a leftover,
+  unbuilt PDF-fixture invocation. Removed that invocation; retained failed logs.
+  Job3001253 reached a compute node, but its launcher then failed on the Slurm
+  allocation-provenance RPC with `Socket timed out on send/recv operation` before
+  running any solver cases. Corrected launcher now bounds that query to15s and
+  falls back to explicit SLURM job/node/task environment and hostname. Retrying
+  submission failed with `Batch job submission failed: Connection reset by peer`.
+  SSH/filesystem access works; scheduler queries and submission are the blocker.
+- Prepared numerical assertions: native pre-change repeated mode, absent group,
+  custom repeated key, both forcing methods; varying replay and split25+25 versus
+  continuous50 state/probes/scalars/budget/shell/directional/PDF outputs; RANDOM
+  key recovery; timing variants; exact one/four-rank phase-sequence agreement;
+  invalid config/schema checks, legacy/change warnings, independent Python
+  integer-Philox phase values at saved absolute steps and phase-aware SciPy FFT
+  PDF checks. These solver assertions have **not yet executed**.
+- N512 regression source is the read-only `gound_truth/run-55580608`, using only
+  first50 timesteps. SHA256 of local output CSVs and their previously copied
+  JUPITER `hit-correlation-20261113/ground-truth` counterparts match exactly;
+  hashes retained in ground-truth-hashes.json. Existing historical JUPITER budget
+  discrepancies must be reported alongside native comparisons, not hidden by
+  loosening tolerances. Varying shifts intentionally change the trajectory and
+  cannot be required to equal repeated-shift ground truth.
+- An extra pre-existing standalone forcing-core test failed its exact
+  `dt amplitude scaling` assertion. Recompiled untouched pre-feature source under
+  the same toolchain and reproduced that failure; retained old-forcing-core-test.log.
+  No forcing-core logic/tolerance was modified. This supplementary failure is
+  separate from the passing new phase-core test and pending solver validation.
+- No performance or anisotropy-removal claim is made. RK2 call sites compile but
+  the prepared solver suite exercises production RK3. At that stage no commit/push had been performed;
+  user-owned untracked files, run.conf.dat and phase_shift_test.py/its documentation
+  were preserved. The required N32 and N512 numerical stages must pass before
+  claiming correctness/completion or readiness to commit.
+- Access follow-up around10:48 CET: SSH login, training2659 group membership,
+  scratch reads, Slurm controller ping and an authenticated `sbatch --test-only`
+  submission all succeeded. No account-access revocation was observed. Slurm
+  still showed3001253 RUNNING although its log had stopped before solver work;
+  cancelled that stale allocation and submitted timeout-safe retry3001436.
+  Its initial state is PENDING(Priority); GPU validation remains pending.
+- Final follow-up: corrected retry **job3001436 COMPLETED0 in12m05s** on
+  jpbo-001-13, four GH200 compute ranks/four local Grace writers. N32 smoke
+  completed before any N512 build; all three N512 timing variants then compiled
+  and the first50-step production suite completed. Both smoke-passed.txt and
+  production-passed.txt contain PASSED. Earlier pending/blocker paragraphs are
+  retained as dated test history, superseded by this completed result.
+- N32:26 successful solver cases plus expected invalid-configuration/schema
+  failures;28 recorded checks. N512:22 successful cases/19 recorded checks.
+  Both forcing methods preserve pre-change native repeated-mode state, probes
+  and scalar/budget output exactly; absent controls equal explicit repeated1000.
+  Full checkpoint datasets match for varying replay and split25+25 versus
+  continuous50; snapshots also match in native/replay comparisons, including
+  the additive phase metadata when present on both sides. Existing compared
+  snapshot/checkpoint/probe HDF5 datasets are exact; the
+  added phase dataset is intentionally absent in pre-feature binaries.
+- Both modes pass exact split restart checks. RANDOM resumes with the saved
+  uint64 key and reaches the numeric-key reference state. One/four-GPU saved
+  phase sequences are exact at N32/N512; this assertion does not claim exact
+  cross-decomposition FFT state. Changed/legacy controls warn as new experiments;
+  invalid Boolean/seed controls and malformed phase dimensions/type/version
+  reject. Legacy files are explicitly warned, not labelled exact continuation.
+- Independent integer-Python Philox reference reproduces every saved varying
+  phase for every tested absolute step/key exactly, including RANDOM and
+  one-GPU cases (16 smoke /14 production varying trajectories; result JSON also
+  records the exact PDF postcheck). PDF CSV counts/densities are exact for
+  replay, continuous versus concatenated split runs, timing variants, numeric
+  versus restored RANDOM keys and native repeated-mode comparisons. The extra
+  PDF postcheck was rerun successfully for N32 after adding it; no solver logic
+  or numerical tolerance changed after the smoke passed.
+- Native maximum CSV differences across replay/restart/timing comparisons:
+  flow/budget0; shell energy8.67362e-19; directional correlation8.88178e-16;
+  directional spectrum6.66134e-16. Existing tolerances remain shell
+  rtol1e-12/atol1e-14 and directional rtol2e-11/atol2e-12; exact scalar/budget
+  comparisons retain zero tolerance. PDF value comparisons retain exact
+  equality. All timing-disabled/CPU-timed/GPU-event-timed trajectories pass.
+- Historical gound_truth/run-55580608 first50 regression: scalar columns and
+  spectra meet unchanged rtol1e-12/atol1e-14. Largest scalar absolute difference
+  is1.56319e-13 in Taylor Reynolds number; largest shell difference8.67362e-19.
+  Probe velocity/time/dt/step/phase_shift are exact; positions max1.11022e-16
+  (existing coordinate tolerance2e-15). Historical budget derivative/residual
+  retains the previously accepted JUPITER/V100 difference2.78533e-12, outside the
+  strict historical tolerance. It is **not** a byte-for-byte/strict historical
+  budget pass; the native pre-change budget comparison is exact, proving no
+  extra legacy-mode budget difference from this change. No tolerance was relaxed.
+- Independent double SciPy inverse FFT of saved512^3 fields with the actual
+  varying shift validates physical PDF sampling: negative-damping maximum count
+  differences u/v/w10/9/10, maximum CDF error8.19564e-8; Alvelius10/7/10,
+  maximum CDF error6.70552e-8. All count differences fit the existing near-edge
+  classification allowance with velocity tolerance2e-6*max(1,max_abs_velocity),
+  actual range1.44518e-5..1.51616e-5. N32 independent counts are exact for all
+  components/both forcing methods. This double-vs-float reference allowance is
+  not applied to native/restart/replay PDF equality, which remains exact.
+- Complete logs/configs/compiler flags/module/rank scripts, validation JSON,
+  independent phase/PDF references and job accounting are retained in
+  runs/jupiter-phase-shifts-20261119 and matching JUPITER scratch folder.
+  All generated raw probe/statistics/timing outputs are retained in the exported
+  artifact archive; large checkpoint/snapshot comparisons were executed remotely
+  and those fields are excluded from the downloaded evidence bundle. Final
+  source hashes identify the tested executable sources; no solver changes were
+  made after the passing tests. Commit and push authorized by Jannis after reviewing these results.
+- Remaining limitations: no long statistically converged comparison of component
+  anisotropy, no measured performance-overhead claim, no separate RK2 numerical
+  run, and the unrelated pre-existing host forcing-core exact-scaling assertion
+  still fails as noted above. These results validate phase generation, preserved
+  repeated mode and restart/output consistency, not removal of the u deficit.
+- Export integrity: validation-artifacts.tar.gz was fully CRC-read and all member
+  paths checked locally; no full checkpoint/snapshot/field payloads were included.
+  The ten changed solver/header/CMake source hashes on JUPITER match the final
+  local implementation exactly. Artifact/source snapshots and all accounting
+  records include failed and cancelled attempts rather than erasing them.
