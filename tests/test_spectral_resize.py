@@ -6,7 +6,7 @@ import unittest
 import h5py
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from spectral_resize import resize
+from spectral_resize import resize, validate_outputs
 from reduced_ic import write_dataset, symmetrise
 from prepare_crop_reduce import prepare
 
@@ -48,6 +48,19 @@ class ResizeTests(unittest.TestCase):
             resize(64,32,[root/f'64{c}.h5' for c in 'UVW'],restored)
             for source,target in zip(inputs,restored):
                 with h5py.File(source) as a,h5py.File(target) as b:np.testing.assert_array_equal(a['u'][:],b['u'][:])
+
+    def test_validate_only_preserves_files_and_rejects_bad_mapping(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); inputs,_=self.setup_fields(root)
+            outputs=[root/f'out{c}.h5' for c in 'UVW']
+            resize(32,16,inputs,outputs)
+            before=[p.read_bytes() for p in outputs]
+            result=validate_outputs(32,16,inputs,outputs,root/'check.json')
+            self.assertEqual(result['status'],'validated')
+            self.assertEqual(before,[p.read_bytes() for p in outputs])
+            with h5py.File(outputs[0],'a') as h:h['u'][1,1,2]+=10
+            with self.assertRaises(ValueError):validate_outputs(32,16,inputs,outputs,root/'bad.json')
+            self.assertFalse((root/'bad.json').exists())
 
     def test_fixed_viscosity_configuration_and_invalid_inputs(self):
         with tempfile.TemporaryDirectory() as td:

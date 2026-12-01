@@ -1939,3 +1939,23 @@ performed. Follow repository N32-before-N512 order; do not treat CPU/MATLAB
 success as solver validation. Nonzero unpaired source Nyquist modes are rejected,
 not split. Large-grid initialization, symmetry and MATLAB still need full-volume
 memory; streamed resizing alone does not make arbitrary target sizes feasible.
+
+
+## 2026-12-01 ? Select CPU or CUDA initial-condition resizing
+
+Commit subject (not committed): Add selectable CUDA resizing with shared validation.
+
+submit_crop_reduce.sh accepts HIT_RESIZE_BACKEND=cpu|cuda (default cpu), records
+its selection, builds crop_sergio_ic only for cuda, and runs that executable
+with one srun task. Reduced conversion and optional symmetry remain unchanged.
+CUDA output is validated before initialization by the same spectral_resize.py
+mapping/physics validator used by CPU output. Added --validate-only; it never
+rewrites fields and verifies target schemas. CUDA binary hashes are recorded.
+
+Validation: all four test_spectral_resize tests passed, including up/down/equal
+mapping, fixed viscosity, symmetry, validation-only byte preservation, and
+corruption rejection without a success report. Bash syntax and git diff --check
+passed. No CUDA compiler/device or cluster run was available locally: actual
+CUDA execution, N32 backend equivalence and subsequent N512 first-50-step
+regression remain pending. No timing improvement is claimed. No source solver,
+production run.conf, MATLAB logic or allocation changes were made.

@@ -56,7 +56,7 @@ No forward FFT is performed. The source and target represent the same periodic
 box. Retained coefficients are multiplied by (NT/NS)^3. Downsampling removes
 high modes; upsampling fills new modes with zero, not new turbulence.
 
-The launcher uses tools/spectral_resize.py with bounded O(NS^2+NT^2) host working
+With the default HIT_RESIZE_BACKEND=cpu, the launcher uses tools/spectral_resize.py with bounded O(NS^2+NT^2) host working
 memory. It does not load the source or target volume on a GPU. The existing
 standalone CUDA crop_sergio_ic interface also supports both directions, but
 still needs an entire source and target component in GPU memory:
@@ -151,3 +151,29 @@ and the conventional isotropic-definition Taylor scale and Re_lambda. These are
 measured snapshot diagnostics, not proof of isotropy or enforced equality of Re_lambda.
 Without a supplied/loaded viscosity, nu-dependent columns are NaN, not guessed.
 No SST history or T_ref is computed. See tools/matlab/iccheck/README.md.
+
+
+## Select CPU or CUDA resizing
+
+Before submitting the same submit_crop_reduce.sh command:
+
+```bash
+export HIT_RESIZE_BACKEND=cuda  # build and run crop_sergio_ic on one GPU
+# or
+export HIT_RESIZE_BACKEND=cpu   # default: streamed CPU resizing
+```
+
+Only the resize stage changes. Both paths use the same coefficient-mapping,
+Hermitian, divergence and Nyquist validation before dev initialization. CUDA
+outputs are checked with spectral_resize.py --validate-only, without rewriting
+them. The selected backend is saved in resize_backend.txt; the CUDA executable
+hash is recorded when selected. Invalid backend names abort submission-script
+execution. There is no automatic fallback after CUDA failure.
+
+The allocation remains one GPU, four CPUs and 64 GB host memory by default.
+Even CPU resizing still needs the GPU for the later solver initialization.
+CUDA cropping runs one process and requires source/target component storage on
+one GPU. File I/O and numerical validation remain CPU operations. No speedup is
+claimed without benchmarking. Automatic RES, optional symmetry and MATLAB
+formats are identical for both backends. Cluster CUDA N32 validation and CPU/
+CUDA coefficient comparison are required before production, then N512 checks.

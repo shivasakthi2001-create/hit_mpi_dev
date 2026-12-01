@@ -80,6 +80,20 @@ def resize(ns,nt,inputs,outputs,report=None):
         with h5py.File(source,'r') as src, h5py.File(target,'x') as dst:
             d=dst.create_dataset('u',shape=(nt,nt,nt+2),dtype='<f4')
             for x in range(nt): d[x]=expected_slab(src['u'],ns,nt,x)
+    return validate_outputs(ns,nt,inputs,outputs,report,check_inputs=False)
+
+
+def validate_outputs(ns,nt,inputs,outputs,report=None,check_inputs=True):
+    """Read-only validation of CPU or CUDA outputs; never rewrites coefficients."""
+    inputs=validate_inputs(ns,nt,inputs) if check_inputs else inputs
+    outputs=[Path(p).resolve() for p in outputs]
+    if len(outputs)!=3 or len(set(outputs))!=3 or any(p in inputs for p in outputs):
+        raise ValueError('Need three distinct output files, separate from inputs')
+    if report and Path(report).exists(): raise FileExistsError(report)
+    for path in outputs:
+        with h5py.File(path,'r') as h:
+            if 'u' not in h or h['u'].shape!=(nt,nt,nt+2) or h['u'].dtype.kind!='f':
+                raise ValueError('Invalid target shape/type: '+str(path))
     # Reopen outputs; compare retained modes and all zero padding, independently
     # of later solver filtering/projection. Report uses Fourier-series scaling.
     err=norm=0.
@@ -105,4 +119,6 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('ns',type=int);p.add_argument('nt',type=int)
     p.add_argument('inputs',nargs=3);p.add_argument('outputs',nargs=3);p.add_argument('--report')
-    a=p.parse_args();print(json.dumps(resize(a.ns,a.nt,a.inputs,a.outputs,a.report),indent=2))
+    p.add_argument('--validate-only',action='store_true',help='Validate existing CUDA/CPU outputs without rewriting')
+    a=p.parse_args(); operation=validate_outputs if a.validate_only else resize
+    print(json.dumps(operation(a.ns,a.nt,a.inputs,a.outputs,a.report),indent=2))

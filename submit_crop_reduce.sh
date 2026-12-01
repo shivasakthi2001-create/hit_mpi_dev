@@ -19,6 +19,8 @@ if [[ $# -lt 6 ]]; then
 fi
 NS="$1"; NT="$2"; RES_VALUE="$3"
 INPUTS=("$4" "$5" "$6"); shift 6
+BACKEND="${HIT_RESIZE_BACKEND:-cpu}"
+case "$BACKEND" in cpu|cuda) ;; *) echo 'HIT_RESIZE_BACKEND must be cpu or cuda' >&2; exit 2;; esac
 SYMMETRY="${HIT_SYMMETRY:-none}"
 NORMALISATION="${HIT_NORMALISATION:-none}"
 case "$SYMMETRY" in none|x|y|z|xy|xz|yz|xyz|cubic) ;; *) echo 'Invalid HIT_SYMMETRY' >&2; exit 2;; esac
@@ -36,6 +38,8 @@ OUT="$REPO/results/initial-conditions/resized_N${NT}_${SLURM_JOB_ID:?Submit this
 # Read the single computed value back; build and run use exactly the same RES.
 RES_VALUE="$("$HIT_PYTHON" -c 'import json,sys; print(format(json.load(open(sys.argv[1]))["RES"],".17g"))' "$OUT/preparation.json")"
 printf 'symmetry=%s\nnormalisation=%s\n' "$SYMMETRY" "$NORMALISATION" > "$OUT/symmetry_selection.txt"
+printf 'resize_backend=%s\n' "$BACKEND" > "$OUT/resize_backend.txt"
+echo "Resize backend: $BACKEND"
 IC_RANKS="${SLURM_NTASKS:-1}"
 (( NT % IC_RANKS == 0 )) || { echo 'Target grid must be divisible by compute ranks' >&2; exit 2; }
 git rev-parse HEAD > "$OUT/source_commit.txt"
@@ -43,14 +47,24 @@ git diff --binary > "$OUT/source_changes.patch"
 # Private build: do not replace your production executable/configuration.
 cmake -S "$REPO" -B "$OUT/build" -DHIT_CONFIG_FILE="$OUT/run.conf" \
     -DHIT_NSS="$NT" -DHIT_RES="$RES_VALUE" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$OUT/build" --target hitMPI -j "${SLURM_CPUS_PER_TASK:-4}"
+TARGETS=(hitMPI)
+if [[ "$BACKEND" == cuda ]]; then TARGETS+=(crop_sergio_ic); fi
+cmake --build "$OUT/build" --target "${TARGETS[@]}" -j "${SLURM_CPUS_PER_TASK:-4}"
 sha256sum "$OUT/build/hitMPI" "$REPO/tools/spectral_resize.py" \
     "$REPO/tools/prepare_crop_reduce.py" "$REPO/tools/reduced_ic.py" \
     "$REPO/tools/reflect_ic.py" > "$OUT/executable_and_tool_sha256.txt"
-# Bounded host memory: one x slab at a time; no input/output volume on a GPU.
-"$HIT_PYTHON" tools/spectral_resize.py "$NS" "$NT" "${INPUTS[@]}" \
-    "$OUT/ISO${NT}U.cropped.h5" "$OUT/ISO${NT}V.cropped.h5" "$OUT/ISO${NT}W.cropped.h5" \
-    --report "$OUT/resize_validation.json"
+OUTPUTS=("$OUT/ISO${NT}U.cropped.h5" "$OUT/ISO${NT}V.cropped.h5" "$OUT/ISO${NT}W.cropped.h5")
+if [[ "$BACKEND" == cuda ]]; then
+    sha256sum "$OUT/build/crop_sergio_ic" >> "$OUT/executable_and_tool_sha256.txt"
+    # One process/GPU for cropping, independent of the later solver rank count.
+    srun --ntasks=1 "$OUT/build/crop_sergio_ic" "$NS" "$NT" "${INPUTS[@]}" "${OUTPUTS[@]}"
+    "$HIT_PYTHON" tools/spectral_resize.py "$NS" "$NT" "${INPUTS[@]}" "${OUTPUTS[@]}" \
+        --validate-only --report "$OUT/resize_validation.json"
+else
+    # Bounded host memory: one x slab at a time.
+    "$HIT_PYTHON" tools/spectral_resize.py "$NS" "$NT" "${INPUTS[@]}" "${OUTPUTS[@]}" \
+        --report "$OUT/resize_validation.json"
+fi
 export HIT_IO_RANKS=0
 IC_RANKS="${SLURM_NTASKS:-1}"
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
