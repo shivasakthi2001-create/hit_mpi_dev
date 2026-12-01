@@ -1795,3 +1795,147 @@ Historical record: this section and the following comment-pass record describe t
   The ten changed solver/header/CMake source hashes on JUPITER match the final
   local implementation exactly. Artifact/source snapshots and all accounting
   records include failed and cancelled attempts rather than erasing them.
+
+
+## 2026-11-30: Crop/reduced-IC preprocessing integration (validation pending)
+
+Working branch `shiva/crop-reduced-symmetry` starts at dev `6c54117`; no commit
+or push has been made. Requested order is crop -> dev projected-reduced write
+-> optional symmetry of that reduced input. This entry records prepared code,
+not completed cluster validation or a performance claim.
+
+- Imported corrected `crop_sergio_ic.cu` and `tools/reflect_ic.py` with their
+  dependency file and reflection/cubic CPU tests from shiva_hit `55738e2`.
+  Cropper keeps the NS NT inU inV inW outU outV outW command-line interface;
+  its input is spectral, no forward FFT is added.
+- Added an EXCLUDE_FROM_ALL cropper target to CMakeLists.txt. No solver feature
+  switch or numerical kernel was added. Existing default hitMPI build unchanged.
+- Added tools/prepare_crop_reduce.py and submit_crop_reduce.sh. A private
+  configuration/build reads the full cropped triplet with direct Hermitian
+  repair, time=0/max_steps=0, forcing disabled and diagnostics disabled. Existing
+  full checkpoint and reduced final writers retain a full initialized reference
+  and reduced input, compared before success. HIT_ENERGY_IN and explicit RES
+  remain recorded physical choices; their viscosity effect is documented.
+- Added tools/reduced_ic.py and submit_symmetry_reduced.sh. Reconstruct full U
+  using v/w/u_kx0, perform optional coordinate/cubic vector projection and optional
+  common energy scaling, then validate the reduced reconstruction and HDF5 reload.
+  Fresh outputs carry zero clock and their own IC metadata, not copied forcing
+  history. Input/output overwrite is refused; successful HDF5 publication uses
+  an exclusive hard link from a completed same-directory temporary file.
+- Config, full reference, crop, logs, source revision/diff, binary/tool hashes
+  and validation are retained under the repository results/initial-conditions.
+  Separate CPU symmetry job leaves the unmodified reduced input available.
+  scripts/ic_environment.sh supplies configurable Lichtenberg module setup.
+- docs/INITIAL_CONDITION_WORKFLOW.md documents cluster commands, schema,
+  read.file versus restart.from, optional normalization and validation order.
+- Local validation on Windows/Python3.12, NumPy2.1.3, h5py3.16.0: 4 new N32
+  synthetic CPU tests passed (all seven plane subsets and cubic, both scaling
+  modes, full/reduced comparison, retained kx=0 plane, saved-file reload,
+  rejection/no-overwrite and separate zero-step configuration). Transferred
+  test_reflect_ic.py:4 tests; test_cubic_symmetry.py:12 tests including inherited
+  reflection tests. All 20 test invocations passed. Commands:
+  `python -m unittest discover -s tests -p test_reduced_ic.py`, and the same
+  command with test_reflect_ic.py/test_cubic_symmetry.py. Git Bash `bash -n`
+  passed for both launchers and scripts/ic_environment.sh; Python syntax and
+  git diff --check passed.
+- CPU validation thresholds are explicitly approximate: relative reconstructed
+  field L2 and energy 1e-6, Hermitian/divergence 1e-5, reflection residual 1e-6,
+  zero Nyquist planes. GPU float/FMA reconstruction must still be compared.
+- Remaining required validation: CUDA crop compile/execution, actual zero-step
+  dev conversion and GPU reload at N32; then N512 first50-step regression with
+  matched baseline settings, plus intended changed-IC comparisons. Full/reduced
+  storage is not claimed bitwise equivalent. No CUDA/MPI toolchain or cluster
+  execution is available in this local environment, so those stages and
+  performance measurements are pending. No ground-truth files were changed.
+- src/*, production run.conf, forcing, PDF sampling, MPI communication, runtime
+  reflection monitoring and RK algorithms were not changed. Runtime symmetry
+  monitoring remains a separate future integration, not enabled by these tools.
+
+
+## 2026-11-30 ? Add isolated MATLAB initial-condition comparison
+
+Commit subject (not committed): Add MATLAB comparison for cropped and reduced initial fields.
+
+- Added `tools/matlab/iccheck/` with the existing local Sergio/cropped comparison,
+  cache, PDF and spectral helpers. Original `P:/code/iccheck` files are unchanged.
+- `run_iccheck.m` exposes input paths, optional reduced cases and output/cache
+  settings. No SST simulation history, T_ref, averaging or solver execution is
+  included. This addition does not edit solver sources, run.conf or build logic.
+- Added native v/w/u_kx0 reduced reader, preserving kx=0 and reconstructing U
+  otherwise. It rejects nonzero time/n_file and invalid schemas. A shared
+  half-spectrum expansion checks Hermitian endpoints before inverse FFT.
+- Original-to-raw-crop checks remain separate from initialized reduced and
+  optional symmetric reduced cases. Added target-stage spectral_checks.csv.
+- Coordinate reflection CSV residuals now use the runtime factor-two norm
+  convention (old standalone MATLAB helper omitted that factor). Diagonal/cubic
+  residual validation remains in Python; MATLAB does not claim a full cubic test.
+- Source paths are configured rather than hardcoded to this user's initial files.
+  Cache signatures include new reader helpers; original data are not overwritten.
+
+Validation performed locally with MATLAB R2024a, software OpenGL, and Python
+NumPy/h5py C-order synthetic HDF5 fixtures (16 cubed source, 8 cubed target):
+
+```text
+python tests/make_matlab_ic_fixture.py <temporary-fixture-directory>
+matlab -batch "addpath('tools/matlab/iccheck'); test_iccheck('<temporary-fixture-directory>');"
+```
+
+The final integration test passed: all three retained-mode relative errors were
+zero; source/crop divergence was 1.385636053344e-08; low-pass/crop correlations
+were one. Reduced reconstruction and energy checks passed at 1e-6 tolerance;
+Parseval, x-reflection, all five case plots, cache reuse, saved diagnostic tables
+and rejection of non-initial reduced timestamps passed. A generated U/V/W PDF
+figure was visually inspected. Initial test failures from imported encoding,
+a synthetic fixture list alias and omitted low-pass spectral storage were fixed
+before the successful full rerun. No performance claim is made.
+
+Actual 512/1024-grid MATLAB memory/performance and cluster CUDA/MPI preprocessing
+validation remain pending. The full-spectrum plotting approach can use substantial
+RAM. This standalone MATLAB test does not substitute for the previously required
+N32 solver smoke test followed by N512 regression. Changes remain uncommitted.
+
+
+## 2026-11-30 ? Extend initial-condition preprocessing to spectral resizing
+
+Commit subject (not committed): Support spectral upsampling with fixed-viscosity configuration.
+
+- Extended prepare_crop_reduce.py to accept even smaller/equal/larger grids.
+  `auto` uses reference NSS/RES (explicit flags or HIT_REFERENCE_NSS/RES) and
+  unchanged energy_in to compute target RES. Numeric RES remains explicit target
+  RES for compatibility. Manifest records nominal viscosity and code Reynolds.
+- Existing submit_crop_reduce.sh now forwards reference options, builds from the
+  computed configuration, validates actual HDF5 viscosity (relative 2e-6), and
+  optionally invokes reduced symmetry via HIT_SYMMETRY/HIT_NORMALISATION.
+  Existing separate symmetry launcher remains supported. Production code unchanged.
+- Added spectral_resize.py: sequential x-slab HDF5 processing, Fourier coefficient
+  scaling (NT/NS)^3, truncation/zero-padding, exclusive outputs, finite/shape and
+  source Nyquist checks. Reopens outputs before writing resize_validation.json;
+  validates mapping, target divergence, Hermitian endpoints and zero Nyquist modes.
+  It validates BEFORE dev's initialization can filter or project the field.
+- Standalone crop_sergio_ic.cu accepts both directions, bounds source mappings,
+  and rejects nonfinite coefficients/nonzero source Nyquist for upsampling or
+  identity. It still holds whole components in GPU memory; the launcher uses
+  the streamed CPU/HDF5 implementation instead. CUDA compilation remains pending.
+- MATLAB's existing comparison now builds a resized reference for smaller/equal/
+  larger targets, tests all target coefficients including padded bins, retains
+  separate initialized/symmetric cases, and reports viscosity-based initial
+  scales. No viscosity is guessed from grid size; absent values yield NaN.
+  Taylor Reynolds is a measured isotropic-definition diagnostic, not enforced.
+
+Validation: 23 Python tests passed across test_spectral_resize.py (3),
+test_reduced_ic.py (4), test_reflect_ic.py (4), test_cubic_symmetry.py (12).
+New tests cover 32->16/32/48/64, independent source-to-target mapping, energy
+preservation for retained bandlimited fields, nested-grid physical sample
+agreement, exact 32->64->32 round trip, constant nominal viscosity, Nyquist
+rejection, and reduced symmetry/common-energy rescaling after both directions.
+Both Bash launchers pass bash -n. MATLAB R2024a test_iccheck passed on Python
+HDF5 fixtures for 16->8, 16->16 and 16->32, including plots, cache, initial-only
+input rejection and finite Reynolds/scale tables. Commands are in the workflow
+and MATLAB README. Original P:/code/iccheck and solver src/run.conf unchanged.
+
+Remaining validation: no cluster CUDA/MPI smoke test, N512 first-50-step
+regression, standalone CUDA cropper build/run or large-grid performance run was
+performed. Follow repository N32-before-N512 order; do not treat CPU/MATLAB
+success as solver validation. Nonzero unpaired source Nyquist modes are rejected,
+not split. Large-grid initialization, symmetry and MATLAB still need full-volume
+memory; streamed resizing alone does not make arbitrary target sizes feasible.

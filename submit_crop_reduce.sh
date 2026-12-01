@@ -1,0 +1,84 @@
+#!/bin/bash
+#SBATCH --job-name=CROP_REDUCE_IC
+#SBATCH --account=special00006
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem-per-cpu=16G
+#SBATCH --gres=gpu:1
+#SBATCH --constraint=nvd
+#SBATCH --time=01:00:00
+#SBATCH --output=crop_reduce.%j.out
+#SBATCH --error=crop_reduce.%j.err
+set -euo pipefail
+# Submit from dev repo root, or set HIT_REPO explicitly (Slurm copies this script).
+REPO="$(cd "${HIT_REPO:-${SLURM_SUBMIT_DIR:-.}}" && pwd)"
+if [[ $# -lt 6 ]]; then
+    echo "Usage: sbatch submit_crop_reduce.sh NS NT auto|TARGET_RES inputU inputV inputW [--reference-nss N --reference-res R]" >&2
+    exit 2
+fi
+NS="$1"; NT="$2"; RES_VALUE="$3"
+INPUTS=("$4" "$5" "$6"); shift 6
+SYMMETRY="${HIT_SYMMETRY:-none}"
+NORMALISATION="${HIT_NORMALISATION:-none}"
+case "$SYMMETRY" in none|x|y|z|xy|xz|yz|xyz|cubic) ;; *) echo 'Invalid HIT_SYMMETRY' >&2; exit 2;; esac
+case "$NORMALISATION" in none|common) ;; *) echo 'Invalid HIT_NORMALISATION' >&2; exit 2;; esac
+if [[ "$SYMMETRY" == none && "$NORMALISATION" != none ]]; then echo 'Normalization needs a symmetry selection' >&2; exit 2; fi
+cd "$REPO"
+source "$REPO/scripts/ic_environment.sh"
+command -v cmake >/dev/null
+command -v nvcc >/dev/null
+command -v mpicxx >/dev/null
+command -v srun >/dev/null
+OUT="$REPO/results/initial-conditions/resized_N${NT}_${SLURM_JOB_ID:?Submit this script with sbatch}"
+"$HIT_PYTHON" tools/prepare_crop_reduce.py "$NS" "$NT" "$RES_VALUE" "${INPUTS[@]}" \
+    --energy-in "${HIT_ENERGY_IN:-1.0}" --output "$OUT" "$@"
+# Read the single computed value back; build and run use exactly the same RES.
+RES_VALUE="$("$HIT_PYTHON" -c 'import json,sys; print(format(json.load(open(sys.argv[1]))["RES"],".17g"))' "$OUT/preparation.json")"
+printf 'symmetry=%s\nnormalisation=%s\n' "$SYMMETRY" "$NORMALISATION" > "$OUT/symmetry_selection.txt"
+IC_RANKS="${SLURM_NTASKS:-1}"
+(( NT % IC_RANKS == 0 )) || { echo 'Target grid must be divisible by compute ranks' >&2; exit 2; }
+git rev-parse HEAD > "$OUT/source_commit.txt"
+git diff --binary > "$OUT/source_changes.patch"
+# Private build: do not replace your production executable/configuration.
+cmake -S "$REPO" -B "$OUT/build" -DHIT_CONFIG_FILE="$OUT/run.conf" \
+    -DHIT_NSS="$NT" -DHIT_RES="$RES_VALUE" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$OUT/build" --target hitMPI -j "${SLURM_CPUS_PER_TASK:-4}"
+sha256sum "$OUT/build/hitMPI" "$REPO/tools/spectral_resize.py" \
+    "$REPO/tools/prepare_crop_reduce.py" "$REPO/tools/reduced_ic.py" \
+    "$REPO/tools/reflect_ic.py" > "$OUT/executable_and_tool_sha256.txt"
+# Bounded host memory: one x slab at a time; no input/output volume on a GPU.
+"$HIT_PYTHON" tools/spectral_resize.py "$NS" "$NT" "${INPUTS[@]}" \
+    "$OUT/ISO${NT}U.cropped.h5" "$OUT/ISO${NT}V.cropped.h5" "$OUT/ISO${NT}W.cropped.h5" \
+    --report "$OUT/resize_validation.json"
+export HIT_IO_RANKS=0
+IC_RANKS="${SLURM_NTASKS:-1}"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
+cd "$OUT"
+srun --ntasks="$IC_RANKS" "$OUT/build/hitMPI" > initialization.log 2>&1
+"$HIT_PYTHON" "$REPO/tools/reduced_ic.py" validate \
+    --full initialized_full.h5 --reduced initial.projected-reduced.h5 --report validation.json
+printf 'Validated resize/reduction: %s\n' "$OUT/initial.projected-reduced.h5"
+# Confirm the effective solver viscosity against the requested nominal value.
+"$HIT_PYTHON" - "$OUT" <<'PY'
+import json, sys, h5py
+from pathlib import Path
+p=Path(sys.argv[1]); m=json.load(open(p/'preparation.json'))
+with h5py.File(p/'initial.projected-reduced.h5') as h: nu=float(h['nu'][0])
+error=abs(nu/m['nominal_viscosity']-1)
+if error>2e-6: raise SystemExit('Solver viscosity disagrees with generated configuration')
+with open(p/'viscosity_validation.json','x') as f:
+    json.dump(dict(nominal_nu=m['nominal_viscosity'],actual_nu=nu,actual_code_reynolds=1/nu,relative_error=error),f,indent=2)
+PY
+if [[ "$SYMMETRY" != none ]]; then
+    if [[ "$SYMMETRY" == cubic ]]; then
+        ARGS=(--symmetry cubic)
+    else
+        PLANES=(); for ((i=0;i<${#SYMMETRY};i++)); do PLANES+=("${SYMMETRY:i:1}"); done
+        ARGS=(--symmetry planes --planes "${PLANES[@]}")
+    fi
+    "$HIT_PYTHON" "$REPO/tools/reduced_ic.py" symmetry \
+        --input initial.projected-reduced.h5 --output initial.symmetric-reduced.h5 \
+        --normalisation "$NORMALISATION" "${ARGS[@]}" > symmetry.log 2>&1
+    printf 'Validated symmetric reduced output: %s\n' "$OUT/initial.symmetric-reduced.h5"
+fi

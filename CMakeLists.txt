@@ -269,3 +269,9 @@ if(HIT_BUILD_STATISTICS_TESTS)
     add_executable(phase_shift_core_test tests/phase_shift_core_test.cpp)
     target_include_directories(phase_shift_core_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endif()
+
+# Standalone spectral cropper: explicit target only, not part of solver builds.
+# Its source and target grid sizes are command-line arguments, not NSS macros.
+add_executable(crop_sergio_ic EXCLUDE_FROM_ALL crop_sergio_ic.cu)
+target_include_directories(crop_sergio_ic PRIVATE ${HDF5_INCLUDE_DIRS})
+target_link_libraries(crop_sergio_ic PRIVATE CUDA::cudart CUDA::cufft ${HDF5_LIBRARIES})
