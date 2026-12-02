@@ -123,8 +123,8 @@ NSS/RES values. Original inputs and production executable/config are not overwri
 Default allocation is one GPU/rank and 4 CPUs with 16G per CPU. This is NOT a
 resource guarantee for 1536/2048. Resize is streamed, but solver initialization,
 Python reduced validation/symmetry, and MATLAB analysis still use full volumes.
-Request enough CPU/GPU memory; e.g. override ranks and typed GPUs together using
-`sbatch --ntasks=2 --gres=gpu:a100:2 submit_crop_reduce.sh ...`. Target grid must
+Request enough CPU/GPU memory; e.g. override ranks and GPU count together using
+`sbatch --ntasks=2 --gres=gpu:2 submit_crop_reduce.sh ...`. Target grid must
 be divisible by compute ranks; existing solver decomposition limits still apply.
 No dedicated I/O ranks are assigned. No performance improvement is claimed.
 
@@ -177,3 +177,65 @@ one GPU. File I/O and numerical validation remain CPU operations. No speedup is
 claimed without benchmarking. Automatic RES, optional symmetry and MATLAB
 formats are identical for both backends. Cluster CUDA N32 validation and CPU/
 CUDA coefficient comparison are required before production, then N512 checks.
+
+
+## Complete cluster example: original 1024 to reduced 32, CUDA backend
+
+Run this from the cluster login shell to submit a compute-node job. The original
+Sergio triplet remains in `hit_MPI`; the tools and new outputs belong to
+`hit_MPI_dev`. The Python environment must contain NumPy and h5py.
+
+```bash
+cd /work/projects/special00006/sn54tepu/hit_MPI_dev
+
+export HIT_RESIZE_BACKEND=cuda
+export HIT_REFERENCE_NSS=512
+export HIT_REFERENCE_RES=1.35726
+export HIT_ENERGY_IN=1.0
+export HIT_SYMMETRY=none
+export HIT_NORMALISATION=none
+export HIT_PYTHON=/work/projects/special00006/sn54tepu/hit_MPI/reflection_env/bin/python3
+
+sbatch \
+  --nodes=1 \
+  --ntasks=2 \
+  --cpus-per-task=8 \
+  --mem-per-cpu=8G \
+  --gres=gpu:2 \
+  --constraint=nvd \
+  --time=01:00:00 \
+  submit_crop_reduce.sh 1024 32 auto \
+  /work/projects/special00006/sn54tepu/hit_MPI/Ux.010.1024-004.h5 \
+  /work/projects/special00006/sn54tepu/hit_MPI/Uy.010.1024-001.h5 \
+  /work/projects/special00006/sn54tepu/hit_MPI/Uz.010.1024-003.h5
+```
+
+These command-line resource options override the launcher's defaults: one node,
+two tasks, eight CPUs per task (16 CPUs total), 128G requested host memory and
+two NVIDIA GPUs. `--gres=gpu:2` does not restrict the GPU model to A100.
+The CUDA resizing stage uses one process/GPU; the subsequent zero-step dev
+initialization uses two MPI tasks. Allocating two GPUs does not make the cropper
+itself a two-GPU program or guarantee a shorter queue wait.
+
+`1024 32` specifies source and target resolution. `auto` computes
+`RES_target = 1.35726 * 32 / 512 = 0.08482875`. With the same `energy_in`, this
+preserves the nominal viscosity of the specified 512 reference configuration;
+it does not guarantee unchanged measured Taylor Reynolds number after cropping.
+`none` disables additional coordinate/cubic symmetrisation and energy rescaling.
+For another target, replace `32`; both downsampling and zero-padding upsampling
+are supported subject to the validation and memory requirements above.
+For reflections use, for example, `HIT_SYMMETRY=xyz`; for cubic symmetry use
+`HIT_SYMMETRY=cubic`. Set `HIT_NORMALISATION=common` only with a symmetry selection
+when a common energy-restoring factor is wanted. Symmetry is applied after the
+initial reduced conversion, producing a separate reduced output.
+
+Outputs are saved under
+`results/initial-conditions/resized_N32_JOBID/`, including
+`initial.projected-reduced.h5` and validation reports. Optional symmetry produces
+`initial.symmetric-reduced.h5`. Full intermediate files are retained for checks;
+original input files are not overwritten. Job logs are `crop_reduce.JOBID.out`
+and `crop_reduce.JOBID.err` in the submission directory. Replace `JOBID` with the
+number returned by `sbatch` when inspecting logs.
+
+This is a submission recipe, not evidence that CUDA/MPI validation has passed.
+Check the job logs and validation reports before using the output for DNS.

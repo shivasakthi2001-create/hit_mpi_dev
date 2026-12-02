@@ -1959,3 +1959,19 @@ passed. No CUDA compiler/device or cluster run was available locally: actual
 CUDA execution, N32 backend equivalence and subsequent N512 first-50-step
 regression remain pending. No timing improvement is claimed. No source solver,
 production run.conf, MATLAB logic or allocation changes were made.
+
+
+## 2026-12-02 - Document complete cluster resize submission
+
+Commit subject: Document complete cluster resize submission.
+Documents backend-selection commit 88961e2.
+
+Added the user's complete CUDA 1024-to-32 submission example with generic
+--gres=gpu:2, NVIDIA constraint, two tasks, eight CPUs/task and 8G/CPU,
+reference settings, Python environment and absolute Sergio input paths.
+Explained resource overrides, single-GPU cropping versus two-rank initialization,
+automatic RES, symmetry choices, output locations and pending cluster validation.
+Usage instructions remain in docs/INITIAL_CONDITION_WORKFLOW.md; the new root
+README was removed at the user's request to avoid duplication. Documentation
+only; no launcher, solver, configuration or numerical changes.
+Validation: git diff --check; referenced documentation paths checked.
