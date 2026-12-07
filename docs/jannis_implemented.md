@@ -1975,3 +1975,67 @@ Usage instructions remain in docs/INITIAL_CONDITION_WORKFLOW.md; the new root
 README was removed at the user's request to avoid duplication. Documentation
 only; no launcher, solver, configuration or numerical changes.
 Validation: git diff --check; referenced documentation paths checked.
+
+
+## 2026-12-07 - Parallelize CPU spectral resizing and validation
+
+Proposed commit subject: Add process-parallel CPU spectral resizing.
+
+Added --workers (default 1) to tools/spectral_resize.py. Spawn-based processes
+work on independent U/V/W files during input checks, resize and mapping checks;
+these stages use at most three workers. Target spectral diagnostics partition
+x slabs across workers and combine scalar sums in deterministic partition order.
+No shared HDF5 output writer and no full-volume process transfer is used.
+The slab memory bound applies per worker. Serial remains the default. Output
+coefficients and numerical conventions are unchanged; diagnostic reduction order
+can differ at floating-point roundoff. Reports include worker count and stage
+wall times (read/map/write includes I/O, not isolated compute time).
+
+submit_crop_reduce.sh accepts HIT_RESIZE_WORKERS and checks it against allocated
+CPUs per task; the same setting covers CUDA-output CPU validation. CUDA resizing,
+solver src files, production configuration and MATLAB algorithms are unchanged.
+The workflow documentation includes a standalone Windows/Python invocation that
+requires neither GPU nor Slurm. Reduced solver initialization remains separate.
+
+Validation: five resize tests passed, including serial/parallel coefficient
+identity for 32->16/32/48, four-worker diagnostics, invalid-worker and parallel
+Nyquist rejection, and corrupted-output rejection. Four reduced-field, four
+coordinate-reflection and twelve cubic-symmetry tests also passed. Bash syntax
+and git diff --check passed.
+
+Real local input: P:/intialc/owngen/cropped_spectral_N512_55620969, corrected
+512^3 unsymmetrized triplet. Separate output root:
+P:/intialc/owngen/cpu_parallel_validation_20261207.
+Three-worker 512->256 and 512->768 resizes passed, each with zero mapping error
+and zero Nyquist amplitude. Energies were 3.290432950048775 and
+3.293211554373883; relative divergence 1.4328e-8 and 1.8159e-8; Hermitian
+endpoint L2 residuals 6.7215e-8 and 7.0433e-8. Initial total wall times were
+4.73 s and 30.53 s, including validation. These are individual timings on
+network storage, not a controlled speedup claim. Reports and tool hashes are
+saved with the outputs. Full spectral triplets were generated, not new reduced
+solver checkpoints; no initial symmetry was applied.
+
+MATLAB validation results and serial comparison are recorded below. Cluster CUDA/MPI N32 smoke and N512 solver regression remain pending;
+these local preprocessing checks do not substitute for solver validation.
+
+Real-field serial reference runs additionally compared every stored coefficient
+against the parallel 256^3 and 768^3 triplets: bitwise identical for all U/V/W.
+Serial totals were 7.05 s and 65.29 s versus the earlier parallel 4.73 s and
+30.53 s. Network caching, run ordering and concurrent MATLAB work prevent
+interpreting these single runs as a controlled speedup benchmark. The complete
+per-stage times are in serial_parallel_comparison.json in the output root.
+
+MATLAB R2024a completed both real-field cases with 20 PNG figures each (40 total),
+including radial/common-range/cumulative spectra, premultiplied spectra, PDFs,
+component variances, kinetic energy, directional spectra and isotropy ratios.
+Both passed Fourier comparison, physical correlation, spectral divergence,
+Hermitian/Nyquist and Parseval assertions. Upsampling physical energy changed
+by approximately -0.000002 percent; maximum component Fourier relative L2
+error was 2.90e-8. Post-run CSV checks confirmed unit PDF areas and agreement
+of all directional spectra with the independent resized reference. Figures
+were inspected; downsample cutoff-end isotropy spikes should not be interpreted
+as physical anisotropy. The original source is the corrected 512^3 field, not
+the original 1024^3 triplet. No new symmetry was applied.
+Reproduce MATLAB checks with run_local_checks.m in the output root; completion
+is recorded in matlab_validation.log and graph_audit.json. Existing MATLAB
+algorithms were used unchanged. These checks do not prove statistical isotropy.

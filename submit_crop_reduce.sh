@@ -20,6 +20,9 @@ fi
 NS="$1"; NT="$2"; RES_VALUE="$3"
 INPUTS=("$4" "$5" "$6"); shift 6
 BACKEND="${HIT_RESIZE_BACKEND:-cpu}"
+CPU_WORKERS="${HIT_RESIZE_WORKERS:-1}"
+[[ "$CPU_WORKERS" =~ ^[1-9][0-9]*$ ]] || { echo "HIT_RESIZE_WORKERS must be a positive integer" >&2; exit 2; }
+(( CPU_WORKERS <= ${SLURM_CPUS_PER_TASK:-4} )) || { echo "HIT_RESIZE_WORKERS exceeds CPUs per task" >&2; exit 2; }
 case "$BACKEND" in cpu|cuda) ;; *) echo 'HIT_RESIZE_BACKEND must be cpu or cuda' >&2; exit 2;; esac
 SYMMETRY="${HIT_SYMMETRY:-none}"
 NORMALISATION="${HIT_NORMALISATION:-none}"
@@ -59,11 +62,11 @@ if [[ "$BACKEND" == cuda ]]; then
     # One process/GPU for cropping, independent of the later solver rank count.
     srun --ntasks=1 "$OUT/build/crop_sergio_ic" "$NS" "$NT" "${INPUTS[@]}" "${OUTPUTS[@]}"
     "$HIT_PYTHON" tools/spectral_resize.py "$NS" "$NT" "${INPUTS[@]}" "${OUTPUTS[@]}" \
-        --validate-only --report "$OUT/resize_validation.json"
+        --workers "$CPU_WORKERS" --validate-only --report "$OUT/resize_validation.json"
 else
     # Bounded host memory: one x slab at a time.
     "$HIT_PYTHON" tools/spectral_resize.py "$NS" "$NT" "${INPUTS[@]}" "${OUTPUTS[@]}" \
-        --report "$OUT/resize_validation.json"
+        --workers "$CPU_WORKERS" --report "$OUT/resize_validation.json"
 fi
 export HIT_IO_RANKS=0
 IC_RANKS="${SLURM_NTASKS:-1}"

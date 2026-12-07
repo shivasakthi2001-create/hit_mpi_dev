@@ -49,6 +49,34 @@ class ResizeTests(unittest.TestCase):
             for source,target in zip(inputs,restored):
                 with h5py.File(source) as a,h5py.File(target) as b:np.testing.assert_array_equal(a['u'][:],b['u'][:])
 
+    def test_parallel_matches_serial(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); inputs,_=self.setup_fields(root)
+            for nt in (16,32,48):
+                serial=[root/f's{nt}{c}.h5' for c in 'UVW']
+                parallel=[root/f'p{nt}{c}.h5' for c in 'UVW']
+                a=resize(32,nt,inputs,serial)
+                b=resize(32,nt,inputs,parallel,workers=3)
+                self.assertEqual(b['cpu_workers'],3)
+                extra=validate_outputs(32,nt,inputs,parallel,workers=4)
+                self.assertEqual(extra['relative_mapping_error'],0.0)
+                for x,y in zip(serial,parallel):
+                    with h5py.File(x) as f,h5py.File(y) as g:
+                        np.testing.assert_array_equal(f['u'][:],g['u'][:])
+                for key in a['target_metrics']:
+                    np.testing.assert_allclose(a['target_metrics'][key],b['target_metrics'][key],rtol=1e-12,atol=1e-15)
+            for workers in (0,-1):
+                with self.assertRaises(ValueError):
+                    resize(32,16,inputs,[root/f'bad{c}.h5' for c in 'UVW'],workers=workers)
+            with h5py.File(parallel[0],'a') as h:h['u'][1,1,2]+=10
+            with self.assertRaises(ValueError):
+                validate_outputs(32,48,inputs,parallel,root/'bad.json',workers=3)
+            self.assertFalse((root/'bad.json').exists())
+            with h5py.File(inputs[0],'a') as h:h['u'][16,0,0]=1
+            with self.assertRaises(ValueError):
+                resize(32,64,inputs,[root/f'nyquist{c}.h5' for c in 'UVW'],workers=3)
+            self.assertFalse((root/'nyquistU.h5').exists())
+
     def test_validate_only_preserves_files_and_rejects_bad_mapping(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); inputs,_=self.setup_fields(root)

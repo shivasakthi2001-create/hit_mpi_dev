@@ -239,3 +239,45 @@ number returned by `sbatch` when inspecting logs.
 
 This is a submission recipe, not evidence that CUDA/MPI validation has passed.
 Check the job logs and validation reports before using the output for DNS.
+
+
+## Local multicore CPU resizing
+
+`tools/spectral_resize.py --workers 3` enables process-based CPU parallelism on
+Windows or Linux. Default `--workers 1` retains serial behavior. Input scans,
+component resizing and coefficient comparisons distribute U/V/W over at most
+three processes. Spectral metrics split the x slabs over the requested workers.
+Each HDF5 output has exactly one writer; workers open their own input handles.
+Only paths and scalar diagnostic sums cross process boundaries, not full fields.
+Memory remains slab-based per worker. More workers increase concurrent I/O and
+memory; they do not guarantee a speedup, especially on network drives.
+
+PowerShell example (run from this repository; choose a NEW output folder):
+
+```powershell
+python -m venv .venv-ic
+.\.venv-ic\Scripts\python.exe -m pip install -r tools/requirements_reflection.txt
+$sourceDir = 'P:\intialc\owngen\cropped_spectral_N512_55620969'
+$targetN = 256 # use 768 for upsampling the same 512 source
+$outputDir = "P:\intialc\owngen\cpu_resize_N$targetN"
+New-Item -ItemType Directory -Path $outputDir -ErrorAction Stop
+.\.venv-ic\Scripts\python.exe tools/spectral_resize.py 512 $targetN `
+  "$sourceDir\ISO512U.00.000.h5" "$sourceDir\ISO512V.00.000.h5" "$sourceDir\ISO512W.00.000.h5" `
+  "$outputDir\ISO${targetN}U.cropped.h5" "$outputDir\ISO${targetN}V.cropped.h5" "$outputDir\ISO${targetN}W.cropped.h5" `
+  --workers 3 --report "$outputDir\resize_validation.json"
+```
+
+This standalone command needs no GPU, MPI or Slurm. It creates a spectral
+triplet, not the solver-initialized reduced file. Run the existing MATLAB
+`tools/matlab/iccheck/run_iccheck.m` with these source/output paths to generate
+all initial-condition comparisons. The viscosity-dependent plots/tables require
+an explicitly known viscosity; grid resizing alone does not determine it.
+
+For cluster CPU resizing or parallel validation of CUDA output, set
+`HIT_RESIZE_WORKERS=3` before submitting `submit_crop_reduce.sh`. The launcher
+rejects worker counts exceeding allocated CPUs per task. The reduced conversion
+stage still uses the GPU solver. Successful reports record `cpu_workers`; resize
+reports also record input-validation, read/map/write, output-validation and total
+wall times. The read/map/write timing includes I/O and is not pure compute time.
+A failed validation produces no success report; partial outputs may remain and
+must not be treated as validated initial conditions.
