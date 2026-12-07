@@ -457,3 +457,52 @@ The radial cutoff can remove energy even when resizing itself preserved it.
 Small-grid independent projection/reconstruction tests and local real-field
 checks are not substitutes for the required N32 CUDA/MPI smoke test followed by
 N512 first-50-step comparison against ground truth; those remain pending.
+
+## CPU-only Slurm resize and reduced initialization
+
+Use `submit_crop_reduce_cpu.sh` for the whole CPU path. It requests one task,
+4 CPU cores and 64 GB host memory, with no GPU or NVIDIA constraint. It sets
+both `HIT_RESIZE_BACKEND=cpu` and `HIT_REDUCTION_BACKEND=cpu` and calls the shared
+pipeline. No solver build, CUDA/MPI module load or srun is used. NumPy/h5py must
+be available through HIT_PYTHON; an optional HIT_MODULE_SETUP is still honored.
+The script uses the nominal viscosity calculated from the reference NSS/RES
+and energy input, not the local PowerShell default viscosity.
+
+```bash
+cd /work/projects/special00006/sn54tepu/hit_MPI_dev
+export HIT_PYTHON=/work/projects/special00006/sn54tepu/hit_MPI/reflection_env/bin/python3
+export HIT_RESIZE_WORKERS=3
+export HIT_REFERENCE_NSS=512
+export HIT_REFERENCE_RES=1.35726
+export HIT_ENERGY_IN=1.0
+export HIT_SYMMETRY=none
+export HIT_NORMALISATION=none
+SOURCE=/work/projects/special00006/sn54tepu/hit_MPI
+sbatch submit_crop_reduce_cpu.sh 1024 32 auto \
+  "$SOURCE/Ux.010.1024-004.h5" \
+  "$SOURCE/Uy.010.1024-001.h5" \
+  "$SOURCE/Uz.010.1024-003.h5"
+```
+
+Start with target 32 for the cluster smoke test; then select the desired target
+and an appropriate host-memory/walltime allocation. Source 1024 is unchanged.
+Results use the same `results/initial-conditions/resized_N<TARGET>_<JOBID>` layout,
+including full and reduced fields, reports and optional symmetric reduced file.
+Use `submit_ic_plots.sh` separately after successful completion, as above.
+
+`submit_crop_reduce.sh` retains GPU reduced initialization by default. Its
+`HIT_REDUCTION_BACKEND=cpu|gpu` is independent of `HIT_RESIZE_BACKEND=cpu|cuda`:
+
+| Resize | Reduction | Launcher/resource requirement |
+| --- | --- | --- |
+| cpu | cpu | CPU-only wrapper; no GPU |
+| cpu | gpu | Original launcher; GPU dev initialization |
+| cuda | gpu | Original launcher; CUDA resize and GPU dev initialization |
+| cuda | cpu | Original launcher; CUDA resize plus CPU projection |
+
+For GPU initialization explicitly use `export HIT_REDUCTION_BACKEND=gpu`.
+Selecting CPU reduction in the original GPU-requesting script does not remove
+its GPU allocation; use the CPU wrapper for a CPU-only allocation. Shared
+launcher errors now report the failed command and line; missing tools are named.
+CPU/local Bash tests passed, including optional x symmetry with common energy
+normalization. Actual Slurm execution and GPU regression remain pending.

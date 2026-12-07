@@ -2111,3 +2111,24 @@ Published to the feature branch at the user's explicit request for cluster testi
   and directional spectrum integrals against variances. See local
   cpu_reduced_validation_20261207/matlab_audit.json. These are preprocessing
   checks, not the pending solver trajectory regression.
+
+### 2026-12-07 — Expose CPU reduced initialization in Slurm launchers
+
+Commit subject: `Add CPU-only Slurm initial-condition workflow`.
+
+- Added `submit_crop_reduce_cpu.sh` with a CPU-only allocation and shared-pipeline
+  invocation. The shared launcher accepts HIT_REDUCTION_BACKEND=cpu|gpu (default
+  gpu), independently of the resize backend. CPU-only runs skip CUDA/MPI setup,
+  CMake and solver execution, taking nu from the prepared reference configuration.
+  Optional symmetry and validation retain the existing output layout and commands.
+- Build only the targets needed by selected stages; record reduction selection
+  and CPU conversion tool hash. Add explicit missing-tool and failed-command
+  diagnostics to avoid empty error logs from silent command-v checks.
+- Bash syntax checks passed for both launchers. Actual local Bash execution with
+  a synthetic N32 triplet, 3 workers, CPU resize/reduction, x symmetry and common
+  normalization completed; reconstruction, viscosity and symmetry validation
+  reports were produced. This used simulated Slurm environment variables, not a
+  scheduler allocation. Seven CPU/reduced unit tests also passed.
+- Published at the user's request to enable cluster testing. Actual Slurm jobs,
+  CUDA/MPI reload and N512 trajectory regression remain pending. Solver sources
+  and production run.conf are unchanged.
