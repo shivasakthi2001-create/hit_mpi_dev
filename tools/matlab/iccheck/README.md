@@ -89,3 +89,9 @@ Tests cover downsampling, identity, upsampling, U reconstruction including kx=0,
 plots, Parseval, x-reflection, cache reuse and rejection of non-initial inputs.
 This does not replace the pending CUDA/MPI cropper smoke test or actual 512-grid
 validation. The original P:/code/iccheck files are unchanged.
+
+For report-driven daily use, call `run_prepared_ic(caseFolder)`; it finds the
+triplet from `resize_validation.json` and includes reduced/symmetric files when
+present. Pass `{sourceU,sourceV,sourceW}` as a second argument after moving a case
+between cluster and Windows. See `docs/INITIAL_CONDITION_WORKFLOW.md` for the
+PowerShell resize-and-plot wrapper and separate Slurm CPU plotting launcher.

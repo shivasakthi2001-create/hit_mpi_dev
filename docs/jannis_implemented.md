@@ -2039,3 +2039,31 @@ the original 1024^3 triplet. No new symmetry was applied.
 Reproduce MATLAB checks with run_local_checks.m in the output root; completion
 is recorded in matlab_validation.log and graph_audit.json. Existing MATLAB
 algorithms were used unchanged. These checks do not prove statistical isotropy.
+
+### 2026-12-07 — Add reusable local resize and prepared-case plotting launchers
+
+Commit subject: `Add daily initial-condition resize and plotting launchers`.
+
+- `scripts/resize_ic_local.ps1` accepts source/target resolution, explicit U/V/W
+  inputs, new output directory, CPU worker count, CPU/CUDA backend and executable
+  paths. It validates the full triplet before plotting; failed commands stop the
+  workflow. Existing output directories are rejected. This local wrapper does
+  not perform dev GPU initialization or symmetry projection.
+- `tools/matlab/iccheck/run_prepared_ic.m` reads the resize report rather than
+  requiring repeated edits to a MATLAB script. It discovers optional reduced and
+  symmetric stages, retains caches, and calls the existing initial-condition
+  comparison/diagnostics without changing their numerical definitions. Source
+  overrides and platform-independent target basenames support cluster-to-Windows
+  transfers. Source files must be colocated.
+- `submit_ic_plots.sh` launches only MATLAB analysis in a CPU Slurm allocation.
+  It inherits site modules and accepts HIT_MATLAB. It does not rerun resizing or
+  request a GPU. Daily commands and fetch instructions are in the workflow doc.
+- Validation: PowerShell CPU parallel 32-to-16 resize plus MATLAB R2024a plotting
+  completed successfully; retained-mode error zero. Serial 32-to-48 resizing
+  passed with mapping error zero; MATLAB retained-mode errors below 2.6e-8.
+  The latter used Linux paths in a relocated test report and explicit Windows
+  source overrides. Existing-output rejection passed. Bash syntax checks passed
+  for both Slurm scripts. No production solver source/configuration was changed.
+- Cluster Slurm/MATLAB licensing and Windows CUDA execution are not tested here.
+  Earlier CUDA/MPI N32 and production N512 regression requirements remain pending;
+  these local preprocessing checks do not replace them.

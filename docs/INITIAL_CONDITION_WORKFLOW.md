@@ -281,3 +281,124 @@ reports also record input-validation, read/map/write, output-validation and tota
 wall times. The read/map/write timing includes I/O and is not pure compute time.
 A failed validation produces no success report; partial outputs may remain and
 must not be treated as validated initial conditions.
+
+## Daily commands: local resizing and plotting
+
+Use `scripts/resize_ic_local.ps1` from PowerShell. It creates a new full spectral
+triplet, validates it, and runs all existing initial-condition MATLAB figures.
+It does not initialize the dev solver or apply symmetry locally. Those optional
+steps remain in the cluster reduced-field workflow below. No production solver
+configuration is edited. Upsampling zero-pads Fourier modes; it does not invent
+unresolved small-scale turbulence. Preserving viscosity does not guarantee
+identical measured Taylor Reynolds number after truncation or symmetry.
+
+One-time Python setup (or pass your existing environment with NumPy/h5py):
+
+```powershell
+cd P:\Backup\dev_branch_code\hit-cuda-mpi-dev
+python -m venv .venv-ic
+.\.venv-ic\Scripts\python.exe -m pip install numpy h5py
+```
+
+Daily example with the locally validated 512 source:
+
+```powershell
+cd P:\Backup\dev_branch_code\hit-cuda-mpi-dev
+$source='P:\intialc\owngen\cropped_spectral_N512_55620969'
+$target=256  # 256 downscales; 768 upscales this 512 source
+$out="P:\intialc\owngen\resized_N${target}_$(Get-Date -Format yyyyMMdd_HHmmss)"
+.\scripts\resize_ic_local.ps1 -SourceN 512 -TargetN $target `
+  -InputU "$source\ISO512U.00.000.h5" `
+  -InputV "$source\ISO512V.00.000.h5" `
+  -InputW "$source\ISO512W.00.000.h5" `
+  -OutputDirectory $out -Workers 3 -Backend cpu `
+  -Python '.\.venv-ic\Scripts\python.exe' `
+  -Matlab 'C:\Program Files\MATLAB\R2024a\bin\matlab.exe'
+```
+
+`-Workers 1` is serial; `-Workers 3` enables CPU multiprocessing. Component
+read/write stages use at most three processes. `-SkipPlots` only resizes and
+validates. `-Backend cuda -CudaExecutable 'PATH_TO_COMPILED_CROPPER'` selects a
+locally compiled CUDA cropper; a compatible NVIDIA device/toolchain is required.
+The local CUDA option has not been exercised on this Windows machine.
+The wrapper refuses an existing output folder. Partial files after failure are
+not validated outputs. Plotting can be retried without repeating the resize:
+
+```matlab
+addpath('P:\Backup\dev_branch_code\hit-cuda-mpi-dev\tools\matlab\iccheck');
+run_prepared_ic('P:\intialc\owngen\YOUR_PREPARED_CASE');
+```
+
+The helper reads `resize_validation.json`, locates the full triplet in that
+case folder, and automatically includes `initial.projected-reduced.h5` and
+`initial.symmetric-reduced.h5` if present. It reuses analysis caches and writes
+figures/tables to `initial_condition_analysis` within the case. Full source and
+resized triplets must be retained for this comparison. For a cluster case copied
+to Windows, override its Linux source paths with local originals:
+
+```matlab
+run_prepared_ic('P:\intialc\owngen\COPIED_CASE', {
+ 'P:\intialc\sergio\Ux.010.1024-004.h5',
+ 'P:\intialc\sergio\Uy.010.1024-001.h5',
+ 'P:\intialc\sergio\Uz.010.1024-003.h5'});
+```
+
+## Daily commands: cluster reduced initialization and optional symmetry
+
+Fetch the published feature branch without overwriting local edits:
+
+```bash
+cd /work/projects/special00006/sn54tepu/hit_MPI_dev
+git status --short
+git fetch origin
+git switch shiva/crop-reduced-symmetry
+git pull --ff-only origin shiva/crop-reduced-symmetry
+```
+
+If status reports local edits, preserve them before switching/pulling; do not
+use reset or force-pull. Check `git remote -v`: the example assumes origin is
+your `shivasakthi2001-create/hit_mpi_dev` repository.
+
+```bash
+cd /work/projects/special00006/sn54tepu/hit_MPI_dev
+export HIT_RESIZE_BACKEND=cpu   # cpu or cuda
+export HIT_RESIZE_WORKERS=3     # 1 serial; 3 parallel CPU (also CUDA validation)
+export HIT_REFERENCE_NSS=512
+export HIT_REFERENCE_RES=1.35726
+export HIT_ENERGY_IN=1.0
+export HIT_SYMMETRY=none       # none, x, y, z, xy, xz, yz, xyz, cubic
+export HIT_NORMALISATION=none  # common to restore energy after selected symmetry
+export HIT_PYTHON=/work/projects/special00006/sn54tepu/hit_MPI/reflection_env/bin/python3
+TARGET=256                    # use 1536 to upscale the 1024 source
+SOURCE=/work/projects/special00006/sn54tepu/hit_MPI
+sbatch --nodes=1 --ntasks=2 --cpus-per-task=8 --mem-per-cpu=8G \
+  --gres=gpu:2 --constraint=nvd --time=01:00:00 \
+  submit_crop_reduce.sh 1024 "$TARGET" auto \
+  "$SOURCE/Ux.010.1024-004.h5" \
+  "$SOURCE/Uy.010.1024-001.h5" \
+  "$SOURCE/Uz.010.1024-003.h5"
+```
+
+`auto` derives RES from the reference NSS/RES to preserve the nominal viscosity
+for unchanged energy input. Use the actual reference values of your case.
+CPU resizing does not mean this entire job is CPU-only: the later dev solver
+initialization requires GPUs. CUDA resizing itself uses one process/GPU; the two
+MPI ranks above apply to reduced initialization. Large upscales may need more
+memory, GPU capacity and walltime than this example; 1536 is not a tested capacity
+claim. Do not run these large jobs on the login node.
+
+Outputs are under `results/initial-conditions/resized_N<TARGET>_<JOBID>` in the
+repository. After successful completion, plot separately on a CPU compute node:
+
+```bash
+# Load the site's MATLAB module first, or export HIT_MATLAB=/absolute/path/to/matlab.
+command -v "${HIT_MATLAB:-matlab}"
+sbatch submit_ic_plots.sh "$PWD/results/initial-conditions/resized_N256_JOBID"
+```
+
+Replace JOBID with the actual job number. MATLAB and a valid batch license are
+required on the cluster. The plotting launcher inherits the submitted environment
+and does not purge modules. It requests no GPU. Check `ic_plots.<JOBID>.out/.err`.
+The same `run_prepared_ic` helper is used on Windows and Linux; no SST simulation
+analysis is run. MATLAB may require substantially more memory than slab-based
+resizing, especially when comparing 1024 or larger source fields.
