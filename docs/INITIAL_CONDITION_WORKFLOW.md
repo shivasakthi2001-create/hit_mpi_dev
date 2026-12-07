@@ -286,8 +286,9 @@ must not be treated as validated initial conditions.
 
 Use `scripts/resize_ic_local.ps1` from PowerShell. It creates a new full spectral
 triplet, validates it, and runs all existing initial-condition MATLAB figures.
-It does not initialize the dev solver or apply symmetry locally. Those optional
-steps remain in the cluster reduced-field workflow below. No production solver
+It also performs CPU projection and writes a validated reduced file locally.
+It does not execute the dev solver. Optional symmetry and GPU initialization
+remain available in the cluster reduced-field workflow below. No production solver
 configuration is edited. Upsampling zero-pads Fourier modes; it does not invent
 unresolved small-scale turbulence. Preserving viscosity does not guarantee
 identical measured Taylor Reynolds number after truncation or symmetry.
@@ -311,13 +312,14 @@ $out="P:\intialc\owngen\resized_N${target}_$(Get-Date -Format yyyyMMdd_HHmmss)"
   -InputU "$source\ISO512U.00.000.h5" `
   -InputV "$source\ISO512V.00.000.h5" `
   -InputW "$source\ISO512W.00.000.h5" `
-  -OutputDirectory $out -Workers 3 -Backend cpu `
+  -OutputDirectory $out -Workers 3 -Backend cpu -Nu 0.001 `
   -Python '.\.venv-ic\Scripts\python.exe' `
   -Matlab 'C:\Program Files\MATLAB\R2024a\bin\matlab.exe'
 ```
 
 `-Workers 1` is serial; `-Workers 3` enables CPU multiprocessing. Component
-read/write stages use at most three processes. `-SkipPlots` only resizes and
+read/write stages use at most three processes. `-SkipReduction` retains the
+previous full-triplet-only behavior. `-SkipPlots` skips MATLAB but still projects and
 validates. `-Backend cuda -CudaExecutable 'PATH_TO_COMPILED_CROPPER'` selects a
 locally compiled CUDA cropper; a compatible NVIDIA device/toolchain is required.
 The local CUDA option has not been exercised on this Windows machine.
@@ -402,3 +404,56 @@ and does not purge modules. It requests no GPU. Check `ic_plots.<JOBID>.out/.err
 The same `run_prepared_ic` helper is used on Windows and Linux; no SST simulation
 analysis is run. MATLAB may require substantially more memory than slab-based
 resizing, especially when comparing 1024 or larger source fields.
+
+## CPU-only local projected reduced initialization
+
+The local PowerShell wrapper now runs `tools/cpu_project_ic.py` after resizing
+and before MATLAB. `-Workers` selects CPU processes for resizing and NumPy
+threads over disjoint x slabs for projection. HDF5 output and final metrics are
+serial; the entire workflow is not fully parallel. Input arrays are shared by
+projection threads, not copied per process. Unlike slab-only resizing, projection
+and independent validation load full spectra; allow several full complex volumes
+of host RAM. This path requires NumPy/h5py, not CUDA, MPI or the solver executable.
+
+The operations mirror fresh dev initialization in `src/setUp.c`,
+`src/dealias.cu` and `src/symmetryDirect.cu`: zero mean, rounded radial-shell
+cutoff `floor(|k|+0.5) <= sqrt(2)/3*N`, solenoidal projection
+`u_hat -= k*(k dot u_hat)/|k|^2`, and conjugate-pair repair. No coordinate
+reflection, amplitude rescaling or time integration is performed. Nyquist planes
+must already be zero. CPU/GPU floating-point operations can differ (including
+CUDA fused multiply-add); numerical equivalence with a running GPU solver is
+still pending, not asserted by the CPU tests.
+
+Run on an already resized triplet without repeating the resize:
+
+```powershell
+$case='P:\intialc\owngen\YOUR_RESIZED_CASE'
+$n=256
+.\.venv-ic\Scripts\python.exe tools/cpu_project_ic.py `
+  "$case\ISO${n}U.cropped.h5" "$case\ISO${n}V.cropped.h5" "$case\ISO${n}W.cropped.h5" `
+  --output-dir $case --nu 0.001 --workers 3
+```
+
+The viscosity is explicit in the Python command; the wrapper's `-Nu` defaults
+to 0.001 for the current case. Set it to the actual case viscosity and retain
+that same value when changing the grid. It is not inferred from NSS alone.
+This command does not edit RES or production run.conf. For auto RES calculation
+and solver configuration use the cluster preparation path documented above.
+
+Outputs are `initialized_full.h5`, `initial.projected-reduced.h5`,
+`validation.json` and `cpu_projection.json`. The reduced schema stores packed
+float32 `v`, `w` (N,N,N+2) and `u_kx0` (N,N+2), plus `nu`, `time=0` and
+`n_file=0`. Reconstruction recovers U at nonzero kx by incompressibility. These
+are fresh initial conditions for `read.file`, not continuation checkpoints.
+Files are created exclusively; source files are never overwritten. Only a final
+successful `cpu_projection.json` together with `validation.json` signifies
+completion. Failed output files may remain and must not be used as validated ICs.
+The full projected file is retained to audit reduced reconstruction.
+
+`run_prepared_ic` automatically includes the reduced stage in its diagnostics.
+Existing resize-only figures/caches remain the basis of comparison, while the
+new stage shows any energy/support change caused by dev initialization.
+The radial cutoff can remove energy even when resizing itself preserved it.
+Small-grid independent projection/reconstruction tests and local real-field
+checks are not substitutes for the required N32 CUDA/MPI smoke test followed by
+N512 first-50-step comparison against ground truth; those remain pending.

@@ -2040,7 +2040,7 @@ Reproduce MATLAB checks with run_local_checks.m in the output root; completion
 is recorded in matlab_validation.log and graph_audit.json. Existing MATLAB
 algorithms were used unchanged. These checks do not prove statistical isotropy.
 
-### 2026-12-07 � Add reusable local resize and prepared-case plotting launchers
+### 2026-12-07 — Add reusable local resize and prepared-case plotting launchers
 
 Commit subject: `Add daily initial-condition resize and plotting launchers`.
 
@@ -2067,3 +2067,47 @@ Commit subject: `Add daily initial-condition resize and plotting launchers`.
 - Cluster Slurm/MATLAB licensing and Windows CUDA execution are not tested here.
   Earlier CUDA/MPI N32 and production N512 regression requirements remain pending;
   these local preprocessing checks do not replace them.
+
+### 2026-12-07 — Add CPU-only projected reduced initial conditions
+
+Published to the feature branch at the user's explicit request for cluster testing; GPU validation remains pending.
+
+- Added `tools/cpu_project_ic.py`: fresh initialization from resized spectral
+  triplets using the rounded-shell support of `src/dealias.cu`, zero-mode removal,
+  solenoidal projection and Hermitian boundary repair. No FFT, forcing or RK
+  changes. Projection runs in shared-array NumPy threads over disjoint x slabs;
+  file writes and final metrics remain serial. Full spectra are held in memory.
+- Writes `initialized_full.h5` and dev-schema `initial.projected-reduced.h5`
+  (v, w, u_kx0, nu, time=0, n_file=0), then independently reopens and reconstructs
+  for validation. Exclusive outputs and final success metadata prevent silent
+  overwrite or mistaking partial files for completed cases. Retains the full
+  projected reference; does not introduce symmetry or energy normalization.
+- Local PowerShell launcher now runs CPU reduction before MATLAB by default;
+  `-SkipReduction` preserves the old resize-only workflow. `-Nu` defaults to
+  0.001 for this case and must be set appropriately for other cases. No runtime
+  RES or production configuration changes are made. MATLAB already discovers
+  the optional reduced stage through `run_prepared_ic`.
+- Three independent small-grid CPU tests cover analytical Helmholtz projection,
+  serial/threaded equality, mean removal, rounded-shell cutoff, reconstruction,
+  schema/clock/nu, overwrite protection and invalid arguments. All passed.
+  Existing four reduced-format/symmetry tests also passed. PowerShell 32-to-16
+  workflow completed including MATLAB plots and discovery of the reduced stage.
+- Real corrected N512 input: K 3.293211573935 -> 3.293013010577;
+  divergence 1.44339e-8, Hermitian residual 0, reconstruction relative L2
+  3.69524e-8. CPU conversion/validation took 62.34 s on the local machine with
+  three projection threads; not a controlled parallel speedup benchmark.
+- Required N32 GPU reload/smoke test and N512 first-50-step comparison against
+  gound_truth remain pending because no local CUDA/MPI solver execution is
+  available. CPU formula agreement is not a claim of bitwise CUDA equivalence.
+- Additional real local cases: down256 reconstruction error 3.61446e-8,
+  divergence 1.43615e-8, K after initialization 3.286382380437;
+  up768 reconstruction error 4.09937e-8, divergence 1.49741e-8,
+  K after initialization 3.293210865082. Both Hermitian residuals are zero.
+  Outputs were added to cpu_parallel_validation_20261207/down256 and up768;
+  the standalone N512 output is cpu_reduced_validation_20261207/N512.
+  Original resized triplets were retained unchanged.
+- MATLAB completed for both down256 and up768 including the reduced stage.
+  The independent CSV audit checks reduced-stage energy/Parseval, PDF unit areas
+  and directional spectrum integrals against variances. See local
+  cpu_reduced_validation_20261207/matlab_audit.json. These are preprocessing
+  checks, not the pending solver trajectory regression.

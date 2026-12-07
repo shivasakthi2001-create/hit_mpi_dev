@@ -2,7 +2,7 @@
 """Validate dev reduced ICs and apply optional symmetry after reconstruction.
 
 These outputs are fresh initial conditions (read.file), not continuation checkpoints.
-The GPU solver, not this tool, performs the initial crop-to-reduced projection.
+The GPU solver or cpu_project_ic.py performs the initial crop-to-reduced projection.
 """
 import argparse
 import json
