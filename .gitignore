@@ -10,3 +10,11 @@ __pycache__/
 /statistics-comparison/
 /statistics-and-plots
 /runs
+
+# Generated IC cases, published fields and configuration backups.
+/initial-conditions/resized_*/
+/initial-conditions/symmetry_*/
+/initial-conditions/*_no_symmetry_*
+/initial-conditions/*_symmetry_*
+/run.conf.before_ic_*
+/.ic-publication.lock

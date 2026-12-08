@@ -2132,3 +2132,28 @@ Commit subject: `Add CPU-only Slurm initial-condition workflow`.
 - Published at the user's request to enable cluster testing. Actual Slurm jobs,
   CUDA/MPI reload and N512 trajectory regression remain pending. Solver sources
   and production run.conf are unchanged.
+
+
+## Publish named reduced initial conditions beside case folders
+
+Commit subject: `Publish prepared initial conditions and select configuration`.
+
+- Added tools/publish_prepared_ic.py: publish validated reduced inputs directly in
+  initial-conditions with grid/symmetry/normalisation/case names, exclusive creation,
+  hard-link/copy fallback, JSON sidecar, and a publication lock. Keep all existing
+  case-local data for MATLAB; users can later delete bulky case data independently.
+- Cluster resize and standalone symmetry cases now live beneath initial-conditions.
+  Local output directory defaults there; explicit paths remain supported. Local
+  symmetry selection calls the existing reduced symmetry tool.
+- After preparation succeeds, back up and narrowly patch repository run.conf:
+  NSS, RES, energy_in, read.file and restart.from. Preserve other settings; clear
+  restart.from because these are fresh ICs. Derive local RES from explicit nu;
+  cluster uses the validated preparation manifest. Add explicit opt-outs.
+- MATLAB already locates case-local data and writes figures within the case, so
+  its code did not need modification. Solver sources and numerical/file-format
+  algorithms are unchanged. Existing real run.conf/data are not edited now.
+- Validation: four tiny synthetic publication/configuration tests passed, including
+  symmetry naming/mismatch, backup and preserved settings, collision refusal,
+  viscosity-to-RES conversion and unsupported-config refusal. PowerShell and both changed Bash launcher syntax
+  checks passed; git diff --check passed. No real resizing, MATLAB plots, or solver run requested
+  or performed. Existing CPU-versus-GPU numerical regression remains pending.

@@ -5,18 +5,24 @@ param(
     [Parameter(Mandatory=$true)][string]$InputU,
     [Parameter(Mandatory=$true)][string]$InputV,
     [Parameter(Mandatory=$true)][string]$InputW,
-    [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [string]$OutputDirectory='',
     [string]$Python='python',
     [ValidateRange(1,1024)][int]$Workers=1,
     [ValidateSet('cpu','cuda')][string]$Backend='cpu',
     [string]$CudaExecutable='',
     [string]$Matlab='matlab',
     [double]$Nu=0.001,
+    [ValidateSet('none','x','y','z','xy','xz','yz','xyz','cubic')][string]$Symmetry='none',
+    [ValidateSet('none','common')][string]$Normalisation='none',
+    [switch]$NoUpdateRunConfig,
     [switch]$SkipReduction,
     [switch]$SkipPlots
 )
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
+if (-not $OutputDirectory) { $OutputDirectory=Join-Path $repo ("initial-conditions/resized_N{0}_{1}" -f $TargetN,(Get-Date -Format 'yyyyMMdd_HHmmss_fff')) }
+if ($SkipReduction -and $Symmetry -ne 'none') { throw 'Symmetry requires reduction.' }
+if ($Symmetry -eq 'none' -and $Normalisation -ne 'none') { throw 'Normalization requires symmetry.' }
 if ($SourceN -lt 8 -or $TargetN -lt 8 -or $SourceN % 2 -or $TargetN % 2) { throw 'Require even grids >= 8.' }
 if (([double]::IsNaN($Nu) -or [double]::IsInfinity($Nu)) -or $Nu -le 0) { throw 'Nu must be finite and positive.' }
 $inputs=@($InputU,$InputV,$InputW) | ForEach-Object { (Resolve-Path -LiteralPath $_).ProviderPath }
@@ -43,6 +49,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Resize/validation failed. Do not use partial o
 if (-not $SkipReduction) {
     & $Python (Join-Path $repo 'tools/cpu_project_ic.py') @outputs --output-dir $out --nu $Nu --workers $Workers
     if ($LASTEXITCODE -ne 0) { throw 'CPU projection/reduced validation failed. See reports before using outputs.' }
+    if ($Symmetry -ne 'none') {
+        $symArgs=@('--symmetry','cubic')
+        if ($Symmetry -ne 'cubic') { $symArgs=@('--symmetry','planes','--planes')+@($Symmetry.ToCharArray() | ForEach-Object { [string]$_ }) }
+        & $Python (Join-Path $repo 'tools/reduced_ic.py') symmetry --input (Join-Path $out 'initial.projected-reduced.h5') --output (Join-Path $out 'initial.symmetric-reduced.h5') --normalisation $Normalisation @symArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Symmetry validation failed.' }
+    }
+    $pubArgs=@('--case',$out,'--repo',$repo,'--symmetry',$Symmetry,'--normalisation',$Normalisation)
+    if ($NoUpdateRunConfig) { $pubArgs+='--no-update-config' }
+    & $Python (Join-Path $repo 'tools/publish_prepared_ic.py') @pubArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Publication/configuration update failed; inspect case reports.' }
 }
 if (-not $SkipPlots) {
     $oldCase=$env:HIT_IC_CASE; $oldRoot=$env:HIT_IC_MATLAB_ROOT
@@ -54,4 +70,8 @@ if (-not $SkipPlots) {
     } finally { $env:HIT_IC_CASE=$oldCase; $env:HIT_IC_MATLAB_ROOT=$oldRoot }
 }
 Write-Output "Validated full spectral triplet: $out"
-if (-not $SkipReduction) { Write-Output 'CPU projected reduced file: initial.projected-reduced.h5 (GPU regression pending)' }
+if (-not $SkipReduction) {
+    $published=Get-Content -Raw (Join-Path $out 'published_ic.json') | ConvertFrom-Json
+    Write-Output ('Published reduced input: '+$published.reduced_file)
+    Write-Output ('Repository run.conf updated: '+$published.configuration_updated)
+}

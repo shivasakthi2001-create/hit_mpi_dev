@@ -1,3 +1,74 @@
+## Current output layout and simulation configuration (December 2026)
+
+The local PowerShell launcher and the cluster CPU/GPU launchers publish validated
+reduced inputs directly under `initial-conditions/`. For example:
+
+```text
+initial-conditions/
+  ISO32_no_symmetry_resized_N32_JOBID.projected-reduced.h5
+  ISO32_no_symmetry_resized_N32_JOBID.projected-reduced.json
+  resized_N32_JOBID/
+    ISO32U.cropped.h5
+    ISO32V.cropped.h5
+    ISO32W.cropped.h5
+    initialized_full.h5
+    initial.projected-reduced.h5
+    preparation.json, validation.json, published_ic.json, ...
+    run.conf                         # zero-step preparation configuration
+    initial_condition_analysis/      # MATLAB figures/tables/cache, when plotted
+```
+
+Symmetric filenames use `symmetry_x_none`, `symmetry_xyz_common`, or
+`symmetry_cubic_common`, etc., instead of `no_symmetry`. The unique case suffix
+prevents collisions between repeated runs. Existing published files are refused.
+Case-local reduced files are kept for MATLAB portability. Publication uses a hard
+link when supported (no second copy of the field's data), otherwise an exclusive
+copy. Do not edit either HDF5 link in place. Deleting the case directory later
+leaves the published input intact, but removes its MATLAB inputs/caches and detailed
+audit reports: retain those until comparison is complete. A small JSON sidecar
+beside the published input retains the case path, viscosity and configuration data.
+
+**New default:** after successful validation and optional symmetry, the launcher
+backs up repository `run.conf` as `run.conf.before_ic_TIMESTAMP` and updates only
+`application.NSS`, `RES`, `energy_in`, `read.file`, and `restart.from` (cleared for
+fresh initial conditions). Runtime, forcing method, output cadence and other
+simulation settings remain as configured. `read.file` uses the full published
+path; update it if moving a configuration to another machine. The case-local
+zero-step `run.conf` remains separate. Never use that zero-step file as a production
+simulation configuration. Reconfigure/rebuild the solver for the selected NSS/RES.
+Preparing an input does not submit a simulation.
+
+For cluster `auto`, RES and energy_in come from `preparation.json`, preserving the
+requested nominal viscosity. The local launcher derives RES from explicit `-Nu`
+and the repository's existing energy_in using the solver viscosity formula. No
+Taylor Reynolds-number matching is implied. Files with legacy read.U/V/W config
+need explicit conversion to read.file first; the helper fails rather than guessing.
+Concurrent publications use an exclusive lock; if an interrupted process leaves
+`.ic-publication.lock`, check that no preparation is active before removing it.
+Do not prepare several competing cases with automatic config updates enabled:
+whichever completes last becomes the selected simulation input.
+
+To prepare cases without selecting them in repository run.conf, use
+`export HIT_UPDATE_RUN_CONFIG=0` on the cluster or `-NoUpdateRunConfig` locally.
+Local `-OutputDirectory` is now optional: by default the case directory is
+`initial-conditions/resized_NTARGET_TIMESTAMP`. An explicit directory remains
+supported for older workflows. Local `-Symmetry none|x|y|z|xy|xz|yz|xyz|cubic` and
+`-Normalisation none|common` select the existing reduced symmetry operation.
+`-SkipReduction` produces only the resized triplet and does not publish/update config.
+
+MATLAB is still run with `run_prepared_ic(caseFolder)` (or by the local launcher
+unless `-SkipPlots` is set). All plots stay in the case's
+`initial_condition_analysis/` subfolder. Cluster resizing does not launch MATLAB;
+use `submit_ic_plots.sh` with that case folder afterward. The separate
+`submit_symmetry_reduced.sh` also publishes named outputs and updates configuration;
+its output folder contains the symmetry-stage data only. Keep the original resize
+case for source/cropped comparison.
+
+These layout/configuration defaults supersede older examples below that describe
+leaving repository run.conf untouched. No existing data is moved by installing this
+update. Only future launcher runs use the new layout. No solver numerics, reduced
+storage format, viscosity physics or MATLAB analysis formulas changed.
+
 # Resize spectral initial conditions, reduce, optionally symmetrise
 
 Local branch: `shiva/crop-reduced-symmetry`, based on dev `6c54117`.
@@ -112,7 +183,7 @@ vector before projection and validates the saved reduced reconstruction.
 ## Outputs, resources and production runs
 
 Outputs are inside the dev repo:
-`results/initial-conditions/resized_N<TARGET>_<JOBID>/`.
+`initial-conditions/resized_N<TARGET>_<JOBID>/`.
 Retained triplet names are ISO<TARGET>{U,V,W}.cropped.h5 for backward compatibility,
 including upsampled cases. The preparation manifest records the actual operation.
 Reports: preparation.json, resize_validation.json, validation.json,
@@ -230,7 +301,7 @@ when a common energy-restoring factor is wanted. Symmetry is applied after the
 initial reduced conversion, producing a separate reduced output.
 
 Outputs are saved under
-`results/initial-conditions/resized_N32_JOBID/`, including
+`initial-conditions/resized_N32_JOBID/`, including
 `initial.projected-reduced.h5` and validation reports. Optional symmetry produces
 `initial.symmetric-reduced.h5`. Full intermediate files are retained for checks;
 original input files are not overwritten. Job logs are `crop_reduce.JOBID.out`
@@ -389,13 +460,13 @@ MPI ranks above apply to reduced initialization. Large upscales may need more
 memory, GPU capacity and walltime than this example; 1536 is not a tested capacity
 claim. Do not run these large jobs on the login node.
 
-Outputs are under `results/initial-conditions/resized_N<TARGET>_<JOBID>` in the
+Outputs are under `initial-conditions/resized_N<TARGET>_<JOBID>` in the
 repository. After successful completion, plot separately on a CPU compute node:
 
 ```bash
 # Load the site's MATLAB module first, or export HIT_MATLAB=/absolute/path/to/matlab.
 command -v "${HIT_MATLAB:-matlab}"
-sbatch submit_ic_plots.sh "$PWD/results/initial-conditions/resized_N256_JOBID"
+sbatch submit_ic_plots.sh "$PWD/initial-conditions/resized_N256_JOBID"
 ```
 
 Replace JOBID with the actual job number. MATLAB and a valid batch license are
@@ -486,7 +557,7 @@ sbatch submit_crop_reduce_cpu.sh 1024 32 auto \
 
 Start with target 32 for the cluster smoke test; then select the desired target
 and an appropriate host-memory/walltime allocation. Source 1024 is unchanged.
-Results use the same `results/initial-conditions/resized_N<TARGET>_<JOBID>` layout,
+Results use the same `initial-conditions/resized_N<TARGET>_<JOBID>` layout,
 including full and reduced fields, reports and optional symmetric reduced file.
 Use `submit_ic_plots.sh` separately after successful completion, as above.
 

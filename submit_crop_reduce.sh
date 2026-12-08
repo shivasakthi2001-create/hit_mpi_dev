@@ -44,7 +44,7 @@ else
         command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
     done
 fi
-OUT="$REPO/results/initial-conditions/resized_N${NT}_${SLURM_JOB_ID:?Submit this script with sbatch}"
+OUT="$REPO/initial-conditions/resized_N${NT}_${SLURM_JOB_ID:?Submit this script with sbatch}"
 "$HIT_PYTHON" tools/prepare_crop_reduce.py "$NS" "$NT" "$RES_VALUE" "${INPUTS[@]}" \
     --energy-in "${HIT_ENERGY_IN:-1.0}" --output "$OUT" "$@"
 # Read the single computed value back; build and run use exactly the same RES.
@@ -68,7 +68,7 @@ if [[ "$BACKEND" == cuda || "$REDUCTION" == gpu ]]; then
 fi
 sha256sum "$REPO/tools/spectral_resize.py" "$REPO/tools/cpu_project_ic.py" \
     "$REPO/tools/prepare_crop_reduce.py" "$REPO/tools/reduced_ic.py" \
-    "$REPO/tools/reflect_ic.py" > "$OUT/executable_and_tool_sha256.txt"
+    "$REPO/tools/reflect_ic.py" "$REPO/tools/publish_prepared_ic.py" > "$OUT/executable_and_tool_sha256.txt"
 if [[ "$REDUCTION" == gpu ]]; then
     sha256sum "$OUT/build/hitMPI" >> "$OUT/executable_and_tool_sha256.txt"
 fi
@@ -121,3 +121,9 @@ if [[ "$SYMMETRY" != none ]]; then
         --normalisation "$NORMALISATION" "${ARGS[@]}" > symmetry.log 2>&1
     printf 'Validated symmetric reduced output: %s\n' "$OUT/initial.symmetric-reduced.h5"
 fi
+
+# Publish only after all requested validation/symmetry stages succeeded.
+PUBLISH_ARGS=()
+if [[ "${HIT_UPDATE_RUN_CONFIG:-1}" == 0 ]]; then PUBLISH_ARGS+=(--no-update-config); fi
+"$HIT_PYTHON" "$REPO/tools/publish_prepared_ic.py" --case "$OUT" --repo "$REPO" \
+    --symmetry "$SYMMETRY" --normalisation "$NORMALISATION" "${PUBLISH_ARGS[@]}"
