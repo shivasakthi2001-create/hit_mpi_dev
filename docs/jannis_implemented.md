@@ -2157,3 +2157,33 @@ Commit subject: `Publish prepared initial conditions and select configuration`.
   viscosity-to-RES conversion and unsupported-config refusal. PowerShell and both changed Bash launcher syntax
   checks passed; git diff --check passed. No real resizing, MATLAB plots, or solver run requested
   or performed. Existing CPU-versus-GPU numerical regression remains pending.
+
+
+## Add independent headless Python initial-condition plots
+
+Commit subject: `Add headless Python initial-condition analysis`.
+
+- Added tools/plot_initial_conditions.py, tools/requirements_ic_plots.txt and
+  submit_ic_plots_python.sh. Matplotlib Agg avoids the cluster MATLAB/Qt display
+  failure. One CPU process reads spectral components sequentially; threaded SciPy
+  inverse FFTs create physical PDFs. No input, run.conf, MATLAB or solver changes.
+- Reproduce the original/common/cumulative/PDF/slice comparisons and the extended
+  energy/variance/radial/premultiplied/directional/isotropy figures for all available
+  initial-condition stages. Reduced U reconstruction, R2C weights, N^-6 energy
+  scaling and half-folded directional normalization follow the MATLAB reference.
+- Use separate initial_condition_analysis_python outputs and fingerprinted small
+  NPZ caches. Preserve MATLAB caches. Save explicit success manifest, CSV numeric
+  tables and a graphics smoke image. Fresh-IC checks reject nonzero restart clocks.
+- Documented histogram bin-placement differences, conservative rebinning,
+  snapshot-only interpretation, reflection/viscosity conventions and memory costs.
+  PDF area is one; component PDFs are not silently RMS standardized.
+- Validation: three unittest methods passed, including independent full-FFT N32
+  checks (nonzero Nyquist), analytic up/identity mapping, cache roundtrip and 26
+  exported images. A separate synthetic 64->32 N32-target run exported 26 figures.
+  Local MATLAB R2024a makePlots=false comparison: variance max absolute difference
+  2.8e-16, directional max 3.9e-16, total kinetic energy max 9.98e-9; physical
+  scales passed rtol=2e-6. Histogram bins differ, so pointwise PDF equality is not
+  claimed. PDF/spectrum images inspected visually. Bash syntax check passed.
+- Tests used isolated temporary fixtures, not production 1024 fields. Cluster
+  plotting and large-field resource measurements remain pending. No CUDA/MPI
+  integration, initial-field rewriting, forcing or time integration was performed.

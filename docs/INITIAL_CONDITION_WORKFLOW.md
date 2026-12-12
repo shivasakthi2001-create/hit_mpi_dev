@@ -577,3 +577,132 @@ its GPU allocation; use the CPU wrapper for a CPU-only allocation. Shared
 launcher errors now report the failed command and line; missing tools are named.
 CPU/local Bash tests passed, including optional x symmetry with common energy
 normalization. Actual Slurm execution and GPU regression remain pending.
+
+
+## Python initial-condition plots on a headless CPU node
+
+Use the separate `tools/plot_initial_conditions.py` and
+`submit_ic_plots_python.sh` when MATLAB/Qt cannot create figures on the cluster.
+This path uses Matplotlib Agg: no MATLAB license, X11, Qt, virtual display or GPU
+is required. Existing MATLAB files, its cache, input HDF5 fields, solver code and
+run.conf are not modified. It is an initial-condition comparison, not the runtime
+velocity-PDF CSV plotter or a simulation time-averaging tool.
+
+Install into the existing IC Python environment (or a dedicated virtualenv):
+
+```bash
+cd /work/projects/special00006/sn54tepu/hit_MPI_dev
+export HIT_PYTHON=/work/projects/special00006/sn54tepu/hit_MPI/reflection_env/bin/python3
+"$HIT_PYTHON" -m pip install -r tools/requirements_ic_plots.txt
+sbatch submit_ic_plots_python.sh \
+  "$PWD/initial-conditions/resized_N32_58281942"
+```
+
+The launcher requests one task, eight CPU cores, 128 GiB requested memory and two
+hours, no GPU. The Python process analyzes components sequentially; SciPy inverse
+FFTs may use the allocated cores. Histogram and slab-diagnostic work is not fully
+parallel. Large original fields still cost time and RAM, even for an N32 target:
+source PDFs require the entire original velocity component. Do not run that work
+on a login node. `--workers` controls FFT threads, not three simultaneous source
+transforms. The launcher caps BLAS/OpenMP threads to avoid oversubscription.
+
+Monitor the submitted JOBID and inspect `ic_python_plots.JOBID.out` and `.err`.
+The script exports a tiny `graphics_smoke.png` first. Full completion requires
+Slurm COMPLETED/0 and `analysis_complete.json` with status `complete`, not merely
+a populated cache or an old image. Re-running overwrites only this Python output
+set; it does not remove original inputs or MATLAB plots. Do not mix case choices
+in the same directory while a plotting job is active. The `.running` lock prevents
+concurrent writers. After a hard kill, remove that lock only after confirming the
+job has ended. The completion manifest lists the current figure set (old extra
+PNGs can remain if optional input stages were removed since a prior invocation).
+
+Outputs are inside the selected case:
+
+```text
+initial_condition_analysis_python/
+  graphics_smoke.png
+  component_energy_summary.csv
+  spectral_checks.csv
+  initial_physical_scales.csv
+  retained_modes.csv
+  variance_ratios.csv
+  case_N_radial.csv
+  case_N_direction_D.csv
+  case_N_fluctuation_pdf.csv
+  case_N_reflection_residuals.csv
+  case_N_reynolds_stress.csv
+  *.png
+  cache/*.npz
+  analysis_complete.json
+```
+
+The script discovers source paths from resize_validation.json, and the raw cropped
+triplet by its basenames inside the case. It also includes
+initial.projected-reduced.h5 and initial.symmetric-reduced.h5 when present. Reduced
+files must have zero time/n_file; simulation checkpoints are rejected. Keep the
+source triplet and case-local intermediate files for before/after comparison.
+A moved case can override source locations with `--sources U.h5 V.h5 W.h5`.
+
+Local example (in a Python environment with the requirements installed):
+
+```powershell
+python tools/plot_initial_conditions.py "P:\path\to\resized_case" --workers 4
+```
+
+Options: `--bins 100`, `--workers 1`, `--domain-length 6.283185307179586`,
+`--nu VALUE` (only when no reduced file supplies viscosity), `--refresh-cache`.
+An explicit nu conflicting with saved viscosity is rejected. Domain is cubic;
+2*pi is the existing MATLAB default. A different physical domain must be supplied
+explicitly. Cache keys include file path/size/mtime, script and resizer code,
+domain and bin count. Python uses its own small diagnostic caches; it does not
+load MATLAB .mat caches. Thus the first Python run rereads source components.
+
+### Figures and numerical conventions
+
+For each available stage (original, resized reference, raw resize, optionally
+projected reduced and symmetric reduced), export three component PDF panels,
+three-axis directional spectra, and three-axis isotropy ratios. Shared figures
+show component variances, total/fluctuating kinetic energy, radial spectrum and
+premultiplied kE(k). Seven original-style comparisons show original/raw spectra,
+common shells, target-reference/raw cumulative energy, three raw component PDFs,
+and the middle-plane velocity magnitude. There are 23 analysis figures for four
+stages, or 26 for five, plus the small smoke-test image. Titles are above plots;
+legends are outside data axes. No VTK or MATLAB MAT output is generated.
+
+- Inputs are packed R2C Fourier coefficients. No forward FFT is applied. Reduced
+  U is reconstructed as -(ky V+kz W)/kx away from kx=0, using the saved U plane
+  at kx=0. Physical data use SciPy irfftn, which already includes 1/N^3.
+- R2C weights are 1 at z=0/Nyquist and 2 inside. Spectral quadratic quantities
+  divide by N^6; K has another factor 1/2. Shell indices use floor(|mode|+0.5),
+  without division by mode count. E is the shell sum divided by dk=2*pi/L.
+- Component variance removes only the global mean. Eii is half the folded
+  directional variance density, so 2 sum(Eii dk)=variance, including endpoint
+  bins. Isotropy uses (Ell-k dEll/dk)/(2Ett), linear-coordinate differences,
+  both transverse components, all three directions. Endpoint ratios and tiny
+  denominators (<=1e-10 of peak) are excluded, as in MATLAB. No smoothing.
+- PDF density is count/(total samples * bin width). The three-component panels
+  subtract each component's spatial mean, with conservative histogram rebinning
+  to a shared within-case grid. They are NOT standardized by component RMS.
+  Fixed-width bins span measured extrema; MATLAB's automatic bin placement can
+  differ. Raw comparison PDFs are also conservatively rebinned from component
+  histograms, rather than recounted on new edges as in the legacy MATLAB panels.
+  Areas are tested, but pointwise equality of the two histogram discretizations
+  is not claimed. A zero constant field gets finite bins around its value.
+- Reflection residuals use norm(u-Ru)/(2 norm(u)) and normal-component sign flips,
+  with periodic origin reflections x/y/z. These are not cubic group residuals.
+  Covariances, divergence, Hermitian endpoint mismatch and Nyquist amplitudes are
+  reported. Hermitian inconsistencies above 1e-5 reject physical reconstruction.
+  Endpoint relative Hermitian diagnostics have a different denominator from the
+  MATLAB full-volume Hermitian diagnostic; compare definitions, not raw ratios.
+- Enstrophy comes from the spectral curl. epsilon=2 nu*enstrophy; the Taylor
+  microscale/Re_lambda use the conventional isotropic definitions. Unknown nu
+  leaves those columns undefined; no viscosity is inferred just from N.
+  None of these initial snapshots proves statistical isotropy or stationarity.
+
+Validation: `python tests/test_plot_initial_conditions.py` checks N32 Fourier
+normalization against an independent full FFT, nonzero Nyquist weights, axis
+ordering, PDFs, zero fields, rejection, cache reuse, analytic upsampling/identity,
+and all 26 figures. A separate local synthetic 64->32 MATLAB run (makePlots=false)
+agreed in component variances/directional spectra to ~4e-16 and total energy to
+~1e-8. Physical scales agreed within relative 2e-6. Actual original-1024 cluster
+execution remains to be tested; no full DNS regression is implied.
