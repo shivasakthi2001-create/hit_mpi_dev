@@ -706,3 +706,236 @@ and all 26 figures. A separate local synthetic 64->32 MATLAB run (makePlots=fals
 agreed in component variances/directional spectra to ~4e-16 and total energy to
 ~1e-8. Physical scales agreed within relative 2e-6. Actual original-1024 cluster
 execution remains to be tested; no full DNS regression is implied.
+
+## MPI tiled preparation: reduced output only (local validation; cluster pending)
+
+The existing serial CPU/GPU workflows remain available. The new, separate
+`tools/mpi_prepare_ic.py` distributes spectral tiles with mpi4py. MPI is the
+interface; the runtime can be Microsoft MPI locally or a compatible cluster
+MPI installation (for example OpenMPI). Install `tools/requirements_mpi_ic.txt`
+in the chosen Python environment and use a launcher compatible with its MPI.
+Serial h5py is sufficient. There is no forward or inverse FFT in preparation.
+
+Files added:
+
+| File | Purpose |
+| --- | --- |
+| `tools/spectral_tiles.py` | Bounded source hyperslab reads, signed mode mapping, projection, Hermitian repair, symmetry and reduced reconstruction |
+| `tools/mpi_prepare_ic.py` | MPI preparation, chunked reduced output, validation, RES/viscosity metadata and radial spectrum CSV |
+| `tools/mpi_reduced_pdf.py` | Separate full-grid inverse FFT and PDF analysis directly from the reduced file |
+| `submit_prepare_ic_mpi.sh` | Portable CPU MPI preparation Slurm launcher |
+| `submit_reduced_pdf_mpi.sh` | Portable CPU MPI PDF Slurm launcher |
+| `tools/requirements_mpi_ic.txt` | Python dependencies (MPI runtime installed separately) |
+| `tests/test_mpi_prepare_ic.py` | Serial tiled numerical reference tests |
+| `tests/check_mpi_ic_integration.py` | Explicit 1/2/4-rank preparation and 2/4-rank FFT/PDF regression |
+
+### Local PowerShell example
+
+Set `$python` to your environment's Python and `$mpi` to its MPI launcher.
+Use a fresh output name each time; existing outputs are rejected.
+
+```powershell
+cd P:\Backup\dev_branch_code\hit-cuda-mpi-dev
+$python = "$env:TEMP\hit-ic-validation\Scripts\python.exe"
+$mpi = 'C:\Program Files\Microsoft MPI\Bin\mpiexec.exe'
+& $mpi -n 2 $python tools/mpi_prepare_ic.py 1024 32 `
+  P:\intialc\sergio\Ux.010.1024-004.h5 `
+  P:\intialc\sergio\Uy.010.1024-001.h5 `
+  P:\intialc\sergio\Uz.010.1024-003.h5 `
+  --output initial-conditions\my_N32.projected-reduced.h5 `
+  --reference-nss 512 --reference-res 1.35726 --tile 64
+& $mpi -n 2 $python tools/mpi_reduced_pdf.py `
+  initial-conditions\my_N32.projected-reduced.h5 `
+  --output initial-conditions\my_N32_analysis --max-gib-per-rank 8
+```
+
+The two resolution arguments are source and target. A larger target performs
+zero-padding, not creation of new turbulent small scales. Add `--symmetry xyz`
+or `--symmetry cubic`, optionally `--normalisation common`, to preparation.
+Coordinate choices also include x, y, z, xy, xz, yz. The default is none.
+Common scaling restores energy after projection to the prepared pre-symmetry
+energy, not to the energy removed by cropping/dealiasing. It does not impose
+matched Reynolds statistics or matched spectra.
+
+`RES_target = RES_reference * N_target/N_reference` preserves the viscosity
+implied by the solver formula at the supplied `energy_in`. Both RES and nu are
+recorded; **this new MPI tool does not update the repository run.conf**. Set
+`NSS`, `RES`, and fresh-IC `read.file` from the generated report before building
+and running the solver. Do not select this fresh field as `restart.from`.
+
+### Cluster example (run only after setting your site environment)
+
+```bash
+cd /work/projects/special00006/sn54tepu/hit_MPI_dev
+export HIT_PYTHON=/path/to/mpi-compatible/environment/bin/python
+export HIT_REFERENCE_NSS=512 HIT_REFERENCE_RES=1.35726 HIT_ENERGY_IN=1
+export HIT_SYMMETRY=none HIT_NORMALISATION=none HIT_TILE=64
+export HIT_IC_OUTPUT="$PWD/initial-conditions/my_N32_mpi.projected-reduced.h5"
+# Load the site's MPI/Python modules first. Optionally set HIT_MODULE_SETUP
+# to a shell file that loads them. Account/partition are site-specific.
+sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=1 \
+  submit_prepare_ic_mpi.sh 1024 32 \
+  /work/projects/special00006/sn54tepu/hit_MPI/Ux.010.1024-004.h5 \
+  /work/projects/special00006/sn54tepu/hit_MPI/Uy.010.1024-001.h5 \
+  /work/projects/special00006/sn54tepu/hit_MPI/Uz.010.1024-003.h5
+# After preparation finishes and its JSON says validated:
+sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=2 \
+  submit_reduced_pdf_mpi.sh "$HIT_IC_OUTPUT"
+```
+
+Launchers default to `srun`; set `HIT_MPI_LAUNCHER=mpiexec` if required by the
+site. Shared input/output paths must be accessible on all nodes. No GPUs are
+requested by these two scripts. Cluster execution and solver reload are still
+pending: these commands are not evidence of a successful multi-node run.
+
+### Output, memory and communication
+
+Preparation saves one HDF5 file with `v`, `w`, `u_kx0`, `nu`, `time`, `n_file`,
+a matching `.json` completion/validation report and `.spectrum.csv`. It does
+not save full spectral or physical U/V/W intermediates. `v` and `w` retain the
+R2C half-space; U is reconstructed away from its stored kx=0 plane. Source
+triplets are read only. A `.partial` file is retained on failure. Publication
+uses an exclusive same-filesystem hard link; the filesystem must support it.
+The JSON report is the final completion marker.
+
+MPI ranks read and compute assigned tiles independently. Coordinate/cubic
+partners are read on demand from the original source: this replaces full-volume
+partner exchanges with repeated bounded reads. All source coefficients receive
+a finite-value scan; retained modes receive divergence/Hermitian checks.
+Upscaling or identity resizing rejects nonzero source Nyquist planes.
+
+Rank zero writes bounded incoming tiles to serial, incrementally allocated
+chunked HDF5 with a zero fill value. This is **not parallel HDF5/MPI-IO** and
+is not an embarrassingly parallel end-to-end implementation: reductions and
+worker-to-writer messages remain. Unwritten zero chunks consume no dataset
+storage, although allocated chunks can include zeros. No full target array is
+gathered. Memory includes O(tile^3) buffers and O(N_target) spectrum arrays.
+The single writer and repeated symmetry reads may limit throughput; no speedup
+or extreme-grid performance claim has been validated.
+
+The separate PDF program processes one component at a time. It reads kx slabs,
+inverts ky locally, uses MPI Alltoall to redistribute into physical-y slabs,
+and inverts kx/kz. Thus PDFs require dense distributed memory and FFT transpose
+communication. N must be divisible by the number of ranks; the current code
+rejects buffers exceeding its 32-bit MPI count range. A conservative memory
+estimate is checked against `--max-gib-per-rank`; it is not a hard RSS guarantee.
+An extreme sparse IC may be cheap to store but infeasible to transform or run
+in the existing dense DNS solver. This implementation makes no 35000^3 claim.
+
+PDF outputs are three PNGs, raw histogram CSVs, standardized CSVs where variance
+is nonzero, and `analysis_complete.json`. Histograms use all N^3 physical grid
+points, subtract each component's spatial mean, and use counts/(N^3 * bin width).
+The standardized CSV uses fluctuation/sigma and sigma*density. This is a single
+IC snapshot PDF, not a time average or filtered preview. Matplotlib Agg requires
+no desktop/X server. Preparation itself writes a radial CSV. For spectral figures as well as PDFs,
+use the combined reduced-file analysis described below.
+
+### Local checks
+
+```powershell
+& $python -m unittest discover -s tests -p test_mpi_prepare_ic.py
+& $python tests/check_mpi_ic_integration.py --mpiexec $mpi
+```
+
+The MPI integration test gathers small test arrays only to compare with an
+independent serial inverse FFT. Production PDF code never gathers full fields.
+At exact symmetry zeros, tiny FFT round-off can move samples across histogram
+bin edges; tests check pointwise fields and bound histogram changes by samples
+close to edges instead of demanding identical bin counts.
+
+## All IC diagnostic figures directly from reduced files
+
+Use `tools/mpi_analyze_reduced_ic.py` for the combined spectral/PDF analysis.
+It reads reduced files only; it does not recreate or save full U/V/W HDF5 files,
+rerun preparation, or change run.conf. Existing MATLAB, CPU/GPU preparation,
+PDF-only tools and solver code remain unchanged.
+
+```powershell
+cd P:\Backup\dev_branch_code\hit-cuda-mpi-dev
+$python = "$env:TEMP\hit-ic-validation\Scripts\python.exe"
+& 'C:\Program Files\Microsoft MPI\Bin\mpiexec.exe' -n 2 $python `
+  tools/mpi_analyze_reduced_ic.py `
+  P:\intialc\owngen\mpi_reduced_local_validation\N32.projected-reduced.h5 `
+  --output P:\intialc\owngen\mpi_reduced_local_validation\my_new_analysis
+```
+
+Cluster (after installing the updated tools and loading matching MPI/Python):
+
+```bash
+export HIT_PYTHON=/path/to/mpi-compatible/environment/bin/python
+sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=2 \
+  submit_reduced_analysis_mpi.sh /absolute/path/initial.projected-reduced.h5
+```
+
+The script uses srun by default, or HIT_MPI_LAUNCHER=mpiexec. Set
+HIT_ANALYSIS_OUTPUT for a chosen new output directory; its default is beside
+that input, named `<input-stem>_analysis_<jobid>`. HIT_TILE defaults to 32;
+HIT_FFT_GIB_PER_RANK defaults to 8. `--spectra-only` skips all FFTs and PDFs.
+The Python command accepts several reduced files before `--output` to generate
+one case directory per input and a radial-spectrum comparison. Input filenames
+and case order are recorded in the root completion manifest.
+
+Layout:
+
+```text
+analysis_directory/
+  analysis_complete.json
+  spectrum_comparison.png
+  case_01/
+    spectra/               # 15 PNGs, numerical CSVs, spectral_summary.json
+    pdf/                   # 3 PDF PNGs, histogram/standardized CSVs, manifest
+  case_02/                 # only when another reduced input was supplied
+```
+
+Spectral figure inventory (all titles outside data axes):
+
+| PNG stem | Quantity |
+| --- | --- |
+| spectrum_k | Radial shell-summed E(k) |
+| spectrum_wavelength | E(k) versus 2 pi/k; not a wavelength density |
+| premultiplied | k E(k) |
+| cumulative_energy | Cumulative fraction of total spectral energy |
+| component_variances | Three whole-domain fluctuation variances |
+| kinetic_energy | Total and mean-subtracted kinetic energy |
+| anisotropy_tensor | b_ij = covariance_ij/(2 K_fluctuation) - delta_ij/3 |
+| directional_spectra | Three component spectra along each of x, y, z |
+| isotropy | Two transverse isotropy tests for each direction |
+| compensated_3D | k^(5/3) E(k)/epsilon^(2/3) versus k eta |
+| dissipation_3D | E/(epsilon^(2/3) eta^(5/3)), semilog y versus k eta |
+| compensated_longitudinal | 2 k_i^(5/3) E_ii/epsilon^(2/3), all three directions |
+| longitudinal_validation | E_ii/(u_eta^2 eta), log-log with semilog inset |
+| local_slope | Five-shell log-log regression and -5/3 reference |
+| local_slope_R2 | Corresponding fit R squared |
+
+These are **initial snapshot diagnostics**, not time averages, time histories or
+proofs of isotropy. Original-vs-cropped full-triplet comparisons and spatial
+velocity slices from the old analysis are not available from a single reduced
+file. Supply additional prepared reduced files for before/after comparison.
+The longitudinal validation plots supply a normalization/format, not an actual
+comparison with literature data.
+
+The domain convention is the solver's cubic 2*pi box, so physical dk=1.
+Radial shells are rounded |k| bins, without division by mode count. Mean modes
+are included in total energy but removed from component variance, covariance
+and directional spectra. The directional convention matches the earlier tool:
+E_ii is half the folded one-sided variance density, so 2 sum(E_ii dk)=variance.
+Literature overlays must use the same convention. Isotropy uses
+(E_long-k dE_long/dk)/(2 E_trans), unsmoothed linear-k derivatives, excluding
+endpoints and denominators <=1e-10 of their maximum.
+
+Dissipation is computed from this snapshot's spectral curl,
+epsilon=nu <|omega|^2>. No statistics.dat or previous Tref is required.
+eta=(nu^3/epsilon)^(1/4) and u_eta=(nu epsilon)^(1/4). If epsilon=0, normalized
+plots are explicitly skipped in the manifest. Taylor and integral-scale formulas
+are labelled as isotropic definitions in the summary, not independent evidence
+that the input is isotropic. The anisotropy tensor is undefined for zero
+fluctuation energy. Local-slope fits require five positive consecutive shells.
+
+Spectral analysis reconstructs only tiles, reduces 1D spectra and small moment
+arrays, and checks radial/directional Parseval, divergence and Hermitian
+endpoints. It scans the entire logical grid including zero tiles: this keeps
+validation independent of producer metadata, but extreme sparse upscales can
+still take substantial I/O/iteration time. PDFs use the separately documented
+dense distributed FFT and memory limits. After PDFs, physical and spectral
+component variances are compared. A root `status: complete` is written only
+after all requested outputs and checks finish.

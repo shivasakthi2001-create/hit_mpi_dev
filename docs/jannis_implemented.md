@@ -2187,3 +2187,95 @@ Commit subject: `Add headless Python initial-condition analysis`.
 - Tests used isolated temporary fixtures, not production 1024 fields. Cluster
   plotting and large-field resource measurements remain pending. No CUDA/MPI
   integration, initial-field rewriting, forcing or time integration was performed.
+
+## Add tiled MPI preparation with direct reduced output (cluster-test branch)
+
+- Added `tools/spectral_tiles.py`, `tools/mpi_prepare_ic.py`,
+  `tools/mpi_reduced_pdf.py`, two corresponding MPI Slurm launchers, dependency
+  list and numerical/MPI regression tests. Existing solver sources, GPU paths,
+  run.conf, cropping scripts, MATLAB and previous plotting programs are unchanged.
+- Preparation uses bounded spectral tiles, projection, Hermitian repair, optional
+  coordinate/cubic symmetry and common rescaling; writes only the reduced format.
+  RES/nu are computed from explicit reference parameters and recorded, but this
+  new tool deliberately does not rewrite production configuration.
+- mpi4py provides MPI operations; source partners are read on demand. A rank-zero
+  serial incremental chunked HDF5 writer avoids a parallel-h5py requirement and
+  skips unwritten zero chunks. This is not a collective MPI-IO implementation.
+  Single-writer throughput and redundant symmetry I/O remain limitations.
+- PDF analysis reconstructs one component at a time in memory using a distributed
+  inverse FFT with one Alltoall per component. It writes histograms/images only.
+  Dense per-rank memory and 32-bit MPI count restrictions are checked before FFT.
+- Local environment: Windows Microsoft MPI 10.1.12498.52, mpi4py 4.1.2,
+  Python 3.14.6, NumPy 2.5.5, serial h5py/HDF5 2.0.0. No CUDA compiler flags,
+  GPU placement or solver executable are involved in these preprocessing tests.
+- `test_mpi_prepare_ic.py`: tiled results agree with the existing resize/project/
+  symmetry pipeline for N32 input to N16/N32/N48; all seven coordinate subsets
+  and cubic symmetry tested (relative tolerance 3e-7). Direct output, independent
+  inverse FFT, overwrite rejection, sparse N256 output and FFT budget rejection
+  are covered. `check_mpi_ic_integration.py --mpiexec <Microsoft MPI launcher>`
+  passed preparation with 1/2/4 ranks at N48 after N32 unit smoke tests, and
+  full-grid PDFs with 2/4 ranks. Pointwise FFT tolerance rtol=2e-5, atol=1e-6;
+  variance tolerance 1e-6. Histogram differences are bounded by samples near
+  bin edges because exact symmetry zeros are sensitive to FFT rounding.
+- Real source test: Sergio 1024->32, 2 MPI ranks on this single local machine,
+  tile=64, no symmetry/rescaling, reference NSS512/RES1.35726, energy_in=1.
+  Elapsed preparation 35.12 seconds (one run, not a scaling benchmark).
+  Output: P:/intialc/owngen/mpi_reduced_local_validation/N32.projected-reduced.h5.
+  Energy=2.924305170060731, nu=0.0009999979922698746, RES=0.08482875,
+  relative divergence=1.192564436803303e-8, Hermitian residual=0.
+  v, w, u_kx0 and nu are exactly equal to the prior local validated N32 file
+  under local_N32_cluster_comparison_20261213/resized_N32_local.
+  Three full-grid PDF PNGs/CSVs and completion report saved under PDF_N32.
+- Local tests do not establish multi-node scaling or GPU solver compatibility.
+  Required solver N32 reload smoke and then production N512 first-50-step
+  comparison against gound_truth/run-55580608 remain pending: no cluster/GPU
+  execution is available in this local check. Ground truth was not modified.
+  Do not treat this implementation as production validated until those
+  repository-required stages pass. No extreme-grid DNS claim made.
+
+- Additional checks: existing CPU projection tests (3) and spectral resize tests
+  (5) passed. Bash syntax checks passed for both new launchers; new shell files
+  use LF without BOM. The generated real-field u PDF was visually inspected.
+
+## Add reduced-file spectral figures and combined MPI IC analysis (cluster-test branch)
+
+- Added `tools/reduced_spectral_diagnostics.py`,
+  `tools/mpi_analyze_reduced_ic.py`, `submit_reduced_analysis_mpi.sh` and
+  `tests/test_reduced_spectral_diagnostics.py`; documented commands/output layout
+  in INITIAL_CONDITION_WORKFLOW.md. Existing preparation, PDF-only workflow,
+  MATLAB code, solver sources, run.conf and build flags were not changed.
+- Reconstruct U only in bounded spectral tiles. MPI-reduce radial shell spectra,
+  all nine directional component spectra, covariance, divergence, spectral curl,
+  Hermitian endpoint and coordinate-reflection diagnostics. Match the earlier
+  half-folded directional convention and remove only the global mean for
+  fluctuation quantities. Spectral analysis performs no FFT and writes no fields.
+- Added fifteen spectral/energy/anisotropy images and numerical CSVs, including
+  compensated radial and longitudinal spectra, dissipation-range normalization,
+  longitudinal validation format with insets, isotropy and five-shell slopes.
+  The combined driver also runs full-domain PDFs for each requested reduced IC,
+  compares physical/spectral component variances, and writes a final manifest.
+  Multiple inputs get separate case folders and a radial-spectrum overlay.
+  No original full-triplet comparison or physical slice is inferred from a
+  single reduced field. No time history or stationary-state claim is introduced.
+- Tests: N32 synthetic finite mean fields compare tiled radial/directional
+  spectra, covariance and epsilon with the existing plotting calculations;
+  independent physical means, two tile sizes, bad-field rejection, exact power
+  law slope and all fifteen PNG outputs pass (3 unittest methods).
+- Real Sergio-derived reduced N32 analysis completed on the local Windows
+  Microsoft MPI environment with two ranks, tile 11, including three PDFs.
+  Four-rank tile-7 spectral-only execution also completed. Across rank/tile
+  choices, maximum radial-table difference was 1.55e-15, directional tables
+  4.44e-16, covariance 2.22e-16. Comparisons used rtol=1e-10, atol=1e-12.
+  Spectrum/PDF variance comparison uses rtol=3e-6, atol=1e-12. Longitudinal and
+  directional PNG layouts were inspected; titles/legends are outside data axes.
+- Final local artifacts: P:/intialc/owngen/mpi_reduced_local_validation/
+  complete_analysis_N32 (case_01/spectra, case_01/pdf, root manifest/overlay).
+  Shell syntax check passed; the new Slurm script uses LF without BOM.
+- Remaining limits: spectral diagnostics scan the logical grid (bounded memory,
+  not bounded work for extreme zero-padding); PDFs require dense distributed
+  FFT memory. Domain is explicitly the solver's 2*pi cube. Zero dissipation
+  suppresses normalized plots. Scale definitions do not certify isotropy.
+  Actual multi-node cluster validation, GPU reload N32 smoke and production
+  N512 first-50-step ground-truth regression remain pending as recorded above.
+  Published for cluster testing at the user's explicit request; production
+  validation remains pending. gound_truth was not modified.
