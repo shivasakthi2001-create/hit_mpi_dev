@@ -19,7 +19,7 @@ PYTHON="${HIT_PYTHON:-python3}"
 NS="$1"; NT="$2"; U="$3"; V="$4"; W="$5"; shift 5
 OUT="${HIT_IC_OUTPUT:-$REPO/initial-conditions/ISO${NT}_${HIT_SYMMETRY:-none}_${HIT_NORMALISATION:-none}_${SLURM_JOB_ID}.projected-reduced.h5}"
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1
-"$PYTHON" -c 'from mpi4py import MPI; import h5py,numpy; print(MPI.Get_library_version()); print("HDF5",h5py.version.hdf5_version,"MPI HDF5 not required: rank-zero writer")'
+"$PYTHON" -c 'import h5py,numpy; print("HDF5",h5py.version.hdf5_version,"MPI HDF5 not required: rank-zero writer")'
 ARGS=("$PYTHON" -u "$REPO/tools/mpi_prepare_ic.py" "$NS" "$NT" "$U" "$V" "$W"
   --output "$OUT" --tile "${HIT_TILE:-16}"
   --reference-nss "${HIT_REFERENCE_NSS:?Set HIT_REFERENCE_NSS}"

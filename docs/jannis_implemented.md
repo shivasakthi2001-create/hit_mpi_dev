@@ -2298,3 +2298,7 @@ Commit subject: `Add headless Python initial-condition analysis`.
 - Fixed batch-spool path resolution. Slurm runs a copied script under its spool
   directory, so helper loading now uses the resolved HIT_REPO or SLURM_SUBMIT_DIR
   path. Job 58613443 failed before Python at the old helper path.
+
+- Job 58613648 exposed a preflight mpi4py import outside mpiexec in the
+  preparation batch script. Removed that direct MPI initialization. MPI is
+  now initialized by the launched workers only. Cluster rerun remains pending.
