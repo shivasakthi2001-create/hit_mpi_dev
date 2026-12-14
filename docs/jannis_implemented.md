@@ -2294,3 +2294,7 @@ Commit subject: `Add headless Python initial-condition analysis`.
   that shell. A successful two-node mpiexec reduction and batch run remain
   pending.
 - Bash syntax checks passed for all three launch scripts and the shared helper.
+
+- Fixed batch-spool path resolution. Slurm runs a copied script under its spool
+  directory, so helper loading now uses the resolved HIT_REPO or SLURM_SUBMIT_DIR
+  path. Job 58613443 failed before Python at the old helper path.

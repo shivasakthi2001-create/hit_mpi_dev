@@ -9,8 +9,9 @@
 #SBATCH --error=reduced_ic_plots.%j.err
 set -Eeuo pipefail
 if [[ -n "${HIT_MODULE_SETUP:-}" ]]; then source "$HIT_MODULE_SETUP"; fi
-source "$(dirname "${BASH_SOURCE[0]}")/scripts/mpi_ic_runtime.sh"
+
 REPO="$(cd "${HIT_REPO:-${SLURM_SUBMIT_DIR:-.}}" && pwd)"
+source "$REPO/scripts/mpi_ic_runtime.sh"
 PYTHON="${HIT_PYTHON:-python3}"
 [[ $# -ge 1 ]] || { echo 'Usage: sbatch [resources] submit_reduced_analysis_mpi.sh REDUCED.h5 [extra Python options]' >&2; exit 2; }
 INPUT="$1"; shift

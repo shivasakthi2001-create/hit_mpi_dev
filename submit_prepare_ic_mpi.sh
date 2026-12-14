@@ -11,8 +11,9 @@ set -Eeuo pipefail
 # Site-neutral: pass account/partition/nodes/tasks to sbatch. No module purge.
 # An optional site file sets modules and the Python executable.
 if [[ -n "${HIT_MODULE_SETUP:-}" ]]; then source "$HIT_MODULE_SETUP"; fi
-source "$(dirname "${BASH_SOURCE[0]}")/scripts/mpi_ic_runtime.sh"
+
 REPO="$(cd "${HIT_REPO:-${SLURM_SUBMIT_DIR:-.}}" && pwd)"
+source "$REPO/scripts/mpi_ic_runtime.sh"
 PYTHON="${HIT_PYTHON:-python3}"
 [[ $# -ge 5 ]] || { echo 'Usage: sbatch [resources] submit_prepare_ic_mpi.sh NS NT U V W [extra Python options]' >&2; exit 2; }
 NS="$1"; NT="$2"; U="$3"; V="$4"; W="$5"; shift 5
