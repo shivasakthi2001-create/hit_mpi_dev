@@ -11,6 +11,7 @@ set -Eeuo pipefail
 # Site-neutral: pass account/partition/nodes/tasks to sbatch. No module purge.
 # An optional site file sets modules and the Python executable.
 if [[ -n "${HIT_MODULE_SETUP:-}" ]]; then source "$HIT_MODULE_SETUP"; fi
+source "$(dirname "${BASH_SOURCE[0]}")/scripts/mpi_ic_runtime.sh"
 REPO="$(cd "${HIT_REPO:-${SLURM_SUBMIT_DIR:-.}}" && pwd)"
 PYTHON="${HIT_PYTHON:-python3}"
 [[ $# -ge 5 ]] || { echo 'Usage: sbatch [resources] submit_prepare_ic_mpi.sh NS NT U V W [extra Python options]' >&2; exit 2; }
@@ -24,8 +25,4 @@ ARGS=("$PYTHON" -u "$REPO/tools/mpi_prepare_ic.py" "$NS" "$NT" "$U" "$V" "$W"
   --reference-res "${HIT_REFERENCE_RES:?Set HIT_REFERENCE_RES}"
   --energy-in "${HIT_ENERGY_IN:-1.0}" --symmetry "${HIT_SYMMETRY:-none}"
   --normalisation "${HIT_NORMALISATION:-none}" "$@")
-case "${HIT_MPI_LAUNCHER:-srun}" in
-  srun) srun --ntasks="${SLURM_NTASKS:-2}" "${ARGS[@]}" ;;
-  mpiexec) mpiexec -n "${SLURM_NTASKS:-2}" "${ARGS[@]}" ;;
-  *) echo 'HIT_MPI_LAUNCHER must be srun or mpiexec' >&2; exit 2 ;;
-esac
+hit_launch_mpi "${ARGS[@]}"

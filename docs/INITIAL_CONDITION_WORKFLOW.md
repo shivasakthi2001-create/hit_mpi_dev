@@ -768,11 +768,12 @@ and running the solver. Do not select this fresh field as `restart.from`.
 ```bash
 cd /work/projects/special00006/sn54tepu/hit_MPI_dev
 export HIT_PYTHON=/path/to/mpi-compatible/environment/bin/python
+export HIT_MODULE_SETUP=/absolute/path/to/this_clusters_module_setup.sh
 export HIT_REFERENCE_NSS=512 HIT_REFERENCE_RES=1.35726 HIT_ENERGY_IN=1
 export HIT_SYMMETRY=none HIT_NORMALISATION=none HIT_TILE=64
 export HIT_IC_OUTPUT="$PWD/initial-conditions/my_N32_mpi.projected-reduced.h5"
-# Load the site's MPI/Python modules first. Optionally set HIT_MODULE_SETUP
-# to a shell file that loads them. Account/partition are site-specific.
+# Put this site's module commands in HIT_MODULE_SETUP. It is sourced inside
+# each job. Account/partition are site-specific.
 sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=1 \
   submit_prepare_ic_mpi.sh 1024 32 \
   /work/projects/special00006/sn54tepu/hit_MPI/Ux.010.1024-004.h5 \
@@ -783,8 +784,11 @@ sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=2 \
   submit_reduced_pdf_mpi.sh "$HIT_IC_OUTPUT"
 ```
 
-Launchers default to `srun`; set `HIT_MPI_LAUNCHER=mpiexec` if required by the
-site. Shared input/output paths must be accessible on all nodes. No GPUs are
+The MPI IC launchers default to `mpiexec` inside the Slurm allocation.
+Set `HIT_MPI_LAUNCHER=srun` only if the site OpenMPI build supports Slurm PMI/PMIx.
+Set `HIT_MODULE_SETUP` to a site-owned shell file containing the module commands.
+The launch scripts source that file inside each batch job. This is necessary
+because interactive module state may not survive entry into an allocation. Shared input/output paths must be accessible on all nodes. No GPUs are
 requested by these two scripts. Cluster execution and solver reload are still
 pending: these commands are not evidence of a successful multi-node run.
 
@@ -867,7 +871,7 @@ sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=2 \
   submit_reduced_analysis_mpi.sh /absolute/path/initial.projected-reduced.h5
 ```
 
-The script uses srun by default, or HIT_MPI_LAUNCHER=mpiexec. Set
+The script uses mpiexec by default, or HIT_MPI_LAUNCHER=srun on compatible sites. Set
 HIT_ANALYSIS_OUTPUT for a chosen new output directory; its default is beside
 that input, named `<input-stem>_analysis_<jobid>`. HIT_TILE defaults to 32;
 HIT_FFT_GIB_PER_RANK defaults to 8. `--spectra-only` skips all FFTs and PDFs.

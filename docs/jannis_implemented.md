@@ -2279,3 +2279,18 @@ Commit subject: `Add headless Python initial-condition analysis`.
   N512 first-50-step ground-truth regression remain pending as recorded above.
   Published for cluster testing at the user's explicit request; production
   validation remains pending. gound_truth was not modified.
+
+## Make MPI IC launch site configurable
+
+- The three MPI IC Slurm scripts now source optional HIT_MODULE_SETUP inside each
+  job and share scripts/mpi_ic_runtime.sh. The default launcher is mpiexec
+  within the Slurm allocation. HIT_MPI_LAUNCHER=srun remains available where
+  site MPI has working Slurm PMI/PMIx integration. No site module path is
+  embedded in these MPI launchers.
+- This follows the cluster smoke test where interactive OpenMPI 4.1.8 could
+  import mpi4py, but direct srun reported missing PMI support. A second
+  interactive test resolved /usr/bin/mpiexec after salloc opened a shell with
+  no modules. The user subsequently loaded the matching OpenMPI module inside
+  that shell. A successful two-node mpiexec reduction and batch run remain
+  pending.
+- Bash syntax checks passed for all three launch scripts and the shared helper.
