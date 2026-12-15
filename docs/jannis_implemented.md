@@ -2308,3 +2308,8 @@ Commit subject: `Add headless Python initial-condition analysis`.
 - `submit_prepare_ic_mpi.sh` now calls `tools/select_mpi_ic.py` after MPI preparation succeeds. The selector checks the validated sidecar, HDF5 metadata/layout and viscosity scaling, then backs up and atomically updates only the fresh-IC fields in `run.conf`. `HIT_UPDATE_RUN_CONF=false` opts out; the Python preparation tool alone leaves the configuration untouched. No full U/V/W intermediate files are added.
 - The change avoids manually copying NSS/RES and the reduced-file path into the solver configuration. RES scales with NSS to keep nominal viscosity fixed at constant `energy_in`; it does not guarantee unchanged measured turbulent Reynolds number after cropping.
 - Local validation: Python syntax compilation and shell syntax check. The focused HDF5 test is included but could not run in this Windows shell because h5py is unavailable. The observed cluster MPI preparation and analysis jobs 58613824 and 58614141 completed before this configuration change. Cluster test of the new auto-selection and GPU reload N32 / production N512 first-50-step regression remain pending.
+
+## Accept interleaved MPI analysis inputs and options
+
+- `tools/mpi_analyze_reduced_ic.py` now uses argparse interleaved parsing so the Slurm launcher can place its default options between the first and later reduced-file paths. This fixes two-case spectrum overlays; a one-case job is unchanged.
+- Job 58658660 failed with exit 2 before creating a comparison image because the second positional path followed `--output` and other options. A focused parser regression covers two inputs and `--spectra-only`; cluster rerun remains pending. No solver code or prepared IC data changed.

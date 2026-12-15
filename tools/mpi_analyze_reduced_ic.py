@@ -55,7 +55,7 @@ def parser():
 
 
 if __name__=='__main__':
-    a=parser().parse_args();comm,MPI=communicator(a.serial)
+    a=parser().parse_intermixed_args();comm,MPI=communicator(a.serial)
     try:run(a,comm,MPI)
     except Exception as exc:
         print('ERROR rank %d: %s'%(comm.rank,exc),file=sys.stderr,flush=True)

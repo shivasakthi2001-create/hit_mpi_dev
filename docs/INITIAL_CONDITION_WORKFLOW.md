@@ -887,7 +887,10 @@ sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=2 \
 The script uses mpiexec by default, or HIT_MPI_LAUNCHER=srun on compatible sites. Set
 HIT_ANALYSIS_OUTPUT for a chosen new output directory; its default is beside
 that input, named `<input-stem>_analysis_<jobid>`. HIT_TILE defaults to 32;
-HIT_FFT_GIB_PER_RANK defaults to 8. `--spectra-only` skips all FFTs and PDFs.
+HIT_FFT_GIB_PER_RANK defaults to 8. `--spectra-only` skips all FFTs and PDFs. For an overlaid cutoff plot, pass several reduced HDF5
+files to the same analysis job, optionally followed by `--spectra-only`. The
+resulting `spectrum_comparison.png` overlays those reduced cases; it does not
+include the original Sergio source unless its spectrum is supplied separately.
 The Python command accepts several reduced files before `--output` to generate
 one case directory per input and a radial-spectrum comparison. Input filenames
 and case order are recorded in the root completion manifest.
