@@ -959,3 +959,27 @@ still take substantial I/O/iteration time. PDFs use the separately documented
 dense distributed FFT and memory limits. After PDFs, physical and spectral
 component variances are compared. A root `status: complete` is written only
 after all requested outputs and checks finish.
+
+### Legacy initial-condition figure set with MPI
+
+`submit_compare_initial_ic_mpi.sh` reads the original spectral U/V/W triplet
+and a validated prepared reduced file. It reproduces the source-versus-cutoff
+figures, common-shell overlay, low-pass/reference PDFs, middle-plane velocity
+comparison, component/energy plots, and directional/isotropy diagnostics from
+the older `down256` initial-condition workflow. The raw spectral resize is
+reconstructed analytically from source coefficients for plotting; no new full
+U/V/W files are saved. The projected reduced case is also plotted separately.
+The full source PDF needs a physical inverse FFT in temporary rank memory.
+Request enough RAM for the source resolution; the job defaults to four ranks
+and 32 GiB per rank. This is an initial snapshot comparison, not SST time
+statistics or a stationarity assessment. Example:
+
+```bash
+export HIT_MODULE_SETUP="$PWD/mpi_ic_modules.sh" HIT_PYTHON="$PWD/.venv-mpi-ic/bin/python"
+export HIT_MPI_LAUNCHER=mpiexec
+export HIT_ANALYSIS_OUTPUT="$PWD/initial-conditions/test_N32_legacy_comparison"
+sbatch --account=special00006 --nodes=2 --ntasks=4 --cpus-per-task=2 \
+  --mem-per-cpu=16G --time=04:00:00 submit_compare_initial_ic_mpi.sh \
+  1024 32 /path/to/Ux.h5 /path/to/Uy.h5 /path/to/Uz.h5 \
+  "$PWD/initial-conditions/test_down_N32.projected-reduced.h5"
+```

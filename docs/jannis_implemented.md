@@ -2313,3 +2313,9 @@ Commit subject: `Add headless Python initial-condition analysis`.
 
 - `tools/mpi_analyze_reduced_ic.py` now uses argparse interleaved parsing so the Slurm launcher can place its default options between the first and later reduced-file paths. This fixes two-case spectrum overlays; a one-case job is unchanged.
 - Job 58658660 failed with exit 2 before creating a comparison image because the second positional path followed `--output` and other options. A focused parser regression covers two inputs and `--spectra-only`; cluster rerun remains pending. No solver code or prepared IC data changed.
+
+## Reproduce legacy initial-condition comparisons with MPI
+
+- Added `tools/mpi_compare_initial_conditions.py` and `submit_compare_initial_ic_mpi.sh`. Component inverse FFT/PDF work is spread across MPI ranks; one rank performs vector checks. Rank zero gathers compact diagnostics and reuses the established Python initial-condition plotting formulas. The raw crop is computed from the source spectral mapping and never saved as full U/V/W files.
+- This addresses the missing original-versus-cropped cutoff and low-pass comparison figures in single-input reduced-field analysis. It is intentionally limited to initial snapshots; SST time histories still require simulation statistics.
+- Python syntax compilation passed locally. A synthetic numerical/figure test is included, but local scientific dependencies are unavailable; the 1024-to-32 cluster comparison and memory use remain unvalidated. No solver code or prepared field was changed.
