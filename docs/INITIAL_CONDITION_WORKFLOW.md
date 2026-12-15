@@ -757,11 +757,24 @@ Common scaling restores energy after projection to the prepared pre-symmetry
 energy, not to the energy removed by cropping/dealiasing. It does not impose
 matched Reynolds statistics or matched spectra.
 
-`RES_target = RES_reference * N_target/N_reference` preserves the viscosity
-implied by the solver formula at the supplied `energy_in`. Both RES and nu are
-recorded; **this new MPI tool does not update the repository run.conf**. Set
-`NSS`, `RES`, and fresh-IC `read.file` from the generated report before building
-and running the solver. Do not select this fresh field as `restart.from`.
+`RES_target = RES_reference * N_target/N_reference` preserves the nominal
+viscosity implied by the solver formula at the supplied `energy_in`. RES therefore
+changes with target grid size: with reference NSS=512, RES=1.35726, the N32
+value is 0.08482875, while nu stays approximately 0.001. This preserves the
+nominal Reynolds parameter, not the measured Taylor Reynolds number after
+spectral cropping or symmetry projection.
+
+When `submit_prepare_ic_mpi.sh` completes validation, it now selects the saved
+reduced file in the repository `run.conf`. It backs up the previous file as
+`run.conf.before_ic_TIMESTAMP` and updates only `application.NSS`, `RES`,
+`energy_in`, `read.file`, and `restart.from` (cleared for a fresh IC). The
+selector checks the sidecar and embedded validation metadata and does not
+write three full U/V/W fields. For simultaneous IC experiments, set
+`HIT_UPDATE_RUN_CONF=false` and choose the result later with
+`python tools/select_mpi_ic.py --repo . --input PATH_TO_REDUCED_H5`.
+The direct Python preparation command does not edit `run.conf`. Reconfigure
+and rebuild the GPU solver for the selected NSS/RES before running DNS.
+GPU reload and solver regression are still required before production use.
 
 ### Cluster example (run only after setting your site environment)
 

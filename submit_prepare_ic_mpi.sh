@@ -27,3 +27,9 @@ ARGS=("$PYTHON" -u "$REPO/tools/mpi_prepare_ic.py" "$NS" "$NT" "$U" "$V" "$W"
   --energy-in "${HIT_ENERGY_IN:-1.0}" --symmetry "${HIT_SYMMETRY:-none}"
   --normalisation "${HIT_NORMALISATION:-none}" "$@")
 hit_launch_mpi "${ARGS[@]}"
+if [[ "${HIT_UPDATE_RUN_CONF:-true}" == "true" ]]; then
+  "$PYTHON" "$REPO/tools/select_mpi_ic.py" --repo "$REPO" --input "$OUT"
+elif [[ "${HIT_UPDATE_RUN_CONF}" != "false" ]]; then
+  echo 'HIT_UPDATE_RUN_CONF must be true or false' >&2
+  exit 2
+fi
